@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:graphql_flutter/graphql_flutter.dart';
 import '../../db/local_db.dart';
 import '../../models/user_model.dart';
 import '../../services/user_service.dart';
 import '../../services/auth_service.dart';
-import '../../sync/sync_manager_extension.dart';
 import 'user_form_screen.dart';
 
 class UsersScreen extends StatefulWidget {
@@ -82,11 +80,6 @@ class _UsersScreenState extends State<UsersScreen> {
           backgroundColor: const Color(0xFF1E3A5F),
           foregroundColor: Colors.white,
           actions: [
-            IconButton(
-              icon: const Icon(Icons.sync),
-              tooltip: 'مزامنة',
-              onPressed: _syncPermissions,
-            ),
             IconButton(icon: const Icon(Icons.refresh), onPressed: _load),
           ],
         ),
@@ -152,33 +145,4 @@ class _UsersScreenState extends State<UsersScreen> {
     );
   }
 
-  Future<void> _syncPermissions() async {
-    try {
-      final httpLink = HttpLink(
-        'https://eewgyrglhvkxjwzevcwm.hasura.ap-southeast-1.nhost.run/v1/graphql',
-        defaultHeaders: {
-          'x-hasura-admin-secret': 'ke9EdI9RHKCjEfADA6UJxCelMSRpd1AgiIATeaEAap4',
-        },
-      );
-      final client = GraphQLClient(link: httpLink, cache: GraphQLCache());
-      final count = await syncUserPermissionsOverride(client);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                count > 0 ? 'تمت مزامنة $count سجل' : 'لا يوجد ما يُزامن'),
-            backgroundColor: count > 0 ? Colors.green : Colors.orange,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('خطأ: $e'), backgroundColor: Colors.red),
-        );
-      }
-    }
-  }
 }
