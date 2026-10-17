@@ -90,6 +90,10 @@ class _SaleScreenState extends State<SaleScreen> {
   bool _printing = false;
   Timer? _draftTimer;
 
+  // --- v8.3.12-B Barcode State ---
+  String _barcodeBuffer = '';
+  DateTime _lastKeyTime = DateTime.now();
+
   String _paymentMethod = 'cash';
   String? _selectedCategory;
 
@@ -702,6 +706,7 @@ class _SaleScreenState extends State<SaleScreen> {
       },
       child: Focus(
         autofocus: true,
+        onKeyEvent: _handleKeyEvent,
         child: Scaffold(
           appBar: AppBar(
             title: const Text('فاتورة جديدة'),
@@ -1257,6 +1262,44 @@ class _SaleScreenState extends State<SaleScreen> {
         ],
       ),
     );
+  }
+
+    // --- v8.3.12-B Barcode Handler ---
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+    final now = DateTime.now();
+    final diff = now.difference(_lastKeyTime).inMilliseconds;
+    _lastKeyTime = now;
+
+    if (diff > 100) {
+      _barcodeBuffer = '';
+    }
+
+    if (event.character != null && event.character!.isNotEmpty) {
+      if (event.logicalKey == LogicalKeyboardKey.enter ||
+          event.logicalKey == LogicalKeyboardKey.numpadEnter ||
+          event.logicalKey == LogicalKeyboardKey.escape) {
+        // ignore
+      } else {
+        _barcodeBuffer += event.character!;
+        return KeyEventResult.ignored;
+      }
+    }
+
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      if (_barcodeBuffer.length >= 4 && diff < 100) {
+        final barcode = _barcodeBuffer;
+        _barcodeBuffer = '';
+        _searchCtrl.text = barcode;
+        _loadProducts(barcode);
+        _submitFirstResult(barcode);
+        return KeyEventResult.handled;
+      }
+      _barcodeBuffer = '';
+    }
+    return KeyEventResult.ignored;
   }
 
   Widget _buildActionButtons() {

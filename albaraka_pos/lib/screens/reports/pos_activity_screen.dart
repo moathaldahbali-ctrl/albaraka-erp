@@ -194,56 +194,83 @@ class _PosActivityScreenState extends State<PosActivityScreen> {
   }
 
   // ---------- الجدول ----------
+  // ---------- الЬدول الجديد ----------
   Widget _buildTable(ThemeData theme) {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
     if (_rows.isEmpty) {
-      return const Center(child: Text('لا توجد فواتير في هذه الفترة'));
+      return const Center(child: Text('لا توجد فواتير في هذه الفاتصة'));
     }
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+
+    return Padding(
+      padding: const EdgeInsets.all(8.0),
       child: SingleChildScrollView(
-        child: DataTable(
+        child: PaginatedDataTable(
+          header: const Text('سجل الفاتورة'),
+          rowsPerPage: 15,
           headingRowHeight: 40,
           dataRowMinHeight: 36,
           dataRowMaxHeight: 40,
+          columnSpacing: 20,
+          showCheckboxColumn: false,
           columns: const [
-            DataColumn(label: Text('رقم الفاتورة')),
+            DataColumn(label: Text('رشم الفاتگه')),
             DataColumn(label: Text('التاريخ')),
             DataColumn(label: Text('الوقت')),
             DataColumn(label: Text('الكاشير')),
             DataColumn(label: Text('الدفع')),
-            DataColumn(label: Text('الإجمالي')),
+            DataColumn(label: Text('الإجمالية')),
           ],
-          rows: _rows.map((r) {
-            final pay = (r['payment_method'] as String?) ?? 'cash';
-            final payLabel = pay == 'credit' ? 'آجل' : 'نقد';
-            final payColor = pay == 'credit' ? Colors.orange : Colors.green;
-            return DataRow(cells: [
-              DataCell(Text(
-                (r['invoice_number'] as String?) ?? '-',
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-              )),
-              DataCell(Text(_fmtDate(r['occurred_at'] as String?), style: const TextStyle(fontSize: 12))),
-              DataCell(Text(_fmtTime(r['occurred_at'] as String?), style: const TextStyle(fontSize: 12))),
-              DataCell(Text((r['cashier_name'] as String?) ?? '-', style: const TextStyle(fontSize: 12))),
-              DataCell(Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: payColor.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(payLabel, style: TextStyle(fontSize: 11, color: payColor, fontWeight: FontWeight.bold)),
-              )),
-              DataCell(Text(
-                _fmtNum((r['total'] as num?) ?? 0),
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-              )),
-            ]);
-          }).toList(),
+          source: _InvoiceDataTableSource(_rows, _fmtNum, _fmtTime, _fmtDate),
         ),
       ),
     );
   }
+}
+
+class _InvoiceDataTableSource extends DataTableSource {
+  final List<Map<String, dynamic>> _rows;
+  final String Function(num) _fmtNum;
+  final String Function(String?) _fmtTime;
+  final String Function(String?) _fmtDate;
+
+  _InvoiceDataTableSource(this._rows, this._fmtNum, this._fmtTime, this._fmtDate);
+
+  @override
+  DataRow? getRow(int index) {
+    if (index >= _rows.length) return null;
+    final r = _rows[index];
+    final pay = (r['payment_method'] as String?) ?? 'cash';
+    final payColor = pay == 'credit' ? Colors.orange : Colors.green;
+    final payLabel = pay == 'credit' ? 'آجل' : 'نقد';
+
+    return DataRow(cells: [
+      DataCell(Text((r['invoice_number'] as String?) ?? '-', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12))),
+      DataCell(Text(_fmtDate(r['occurred_at'] as String?), style: const TextStyle(fontSize: 12))),
+      DataCell(Text(_fmtTime(r['occurred_at'] as String?), style: const TextStyle(fontSize: 12))),
+      DataCell(Text((r['cashier_name'] as String?) ?? '-', style: const TextStyle(fontSize: 12))),
+      DataCell(Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: payColor.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Text(payLabel, style: TextStyle(fontSize: 11, color: payColor, fontWeight: FontWeight.bold)),
+      )),
+      DataCell(Text(
+        _fmtNum((r['total'] as num?) ?? 0),
+        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+      )),
+    ]);
+  }
+
+  @override
+  bool get isRowCountApproximate => false;
+
+  @override
+  int get rowCount => _rows.length;
+
+  @override
+  int get selectedRowCount => 0;
 }
