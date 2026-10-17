@@ -1,2 +1,6 @@
 .nhost
 .secrets
+
+data/albaraka_local.db
+data/*.db
+data/receipts/
