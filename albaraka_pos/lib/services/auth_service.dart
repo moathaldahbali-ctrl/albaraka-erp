@@ -1,12 +1,27 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:graphql/client.dart';
+import 'package:http/http.dart' as http;
 import '../db/local_db.dart';
+import '../core/env.dart';
 
-/// v9.2 â€” ط®ط¯ظ…ط© ط§ظ„طµظ„ط§ط­ظٹط§طھ
-/// طھظڈط­ظ…ظژظ‘ظ„ ط¹ظ†ط¯ طھط³ط¬ظٹظ„ ط§ظ„ط¯ط®ظˆظ„ â€” طھظڈط®ط²ظژظ‘ظ† ظپظٹ ط§ظ„ط°ط§ظƒط±ط© + cache ظ…ط­ظ„ظٹ (ظ„ظ„ط£ظˆظپظ„ط§ظٹظ†)
+/// جلسة مستخدم Nhost
+class AuthSession {
+  final String accessToken;
+  final String refreshToken;
+  final String userId;
+  final String role;
+  AuthSession({required this.accessToken, required this.refreshToken, required this.userId, required this.role});
+}
+
+/// v9.2 — نظام الصلاحيات (محفوظ كما هو)
+/// v8.3.13 — تمت إضافة Nhost Auth (JWT)
 class AuthService {
   AuthService._();
   static final AuthService instance = AuthService._();
+
+  AuthSession? _currentSession;
+  AuthSession? get currentSession => _currentSession;
 
   final Set<String> _permissions = {};
   String? _username;
@@ -17,18 +32,67 @@ class AuthService {
   String? get roleName => _roleName;
   bool get isLoaded => _username != null;
 
-  /// ظپط­طµ طµظ„ط§ط­ظٹط© ظˆط§ط­ط¯ط©
   bool has(String slug) => _permissions.contains(slug);
-
-  /// ظپط­طµ ط£ظٹ ظ…ظ† ط§ظ„طµظ„ط§ط­ظٹط§طھ
   bool hasAny(List<String> slugs) => slugs.any(_permissions.contains);
-
-  /// ظپط­طµ ظƒظ„ ط§ظ„طµظ„ط§ط­ظٹط§طھ
   bool hasAll(List<String> slugs) => slugs.every(_permissions.contains);
 
-  /// طھط­ظ…ظٹظ„ طµظ„ط§ط­ظٹط§طھ ط§ظ„ظ…ط³طھط®ط¯ظ… ط§ظ„ط­ط§ظ„ظٹ ظ…ظ† Hasura (ظ…ط¹ cache ظ…ط­ظ„ظٹ)
+  /// تسجيل الدخول عبر Nhost Auth
+  /// تسجيل الدخول عبر Nhost Auth
+  Future<void> loginWithPin(String username, String pin) async {
+    final email = '$username@albaraka.local';
+    final password = '$pin-albaraka-secure';
+    final url = Uri.parse('${Env.nhostAuthUrl}/signin/email-password');
+    
+    debugPrint('[Auth] POST $url');
+debugPrint('[Auth] Email: $email | Password: $password');
+    
+    final res = await http.post(
+      url,
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'email': email, 'password': password}),
+    );
+    
+    if (res.statusCode != 200) {
+      throw Exception('Login failed: ${res.body}');
+    }
+    
+    final data = jsonDecode(res.body);
+    final session = data['session'];
+    final user = data['user'] ?? session['user'];
+    
+    final claims = _decodeJwt(session['accessToken']);
+    final role = claims['https://hasura.io/jwt/claims']?['x-hasura-default-role'] ?? 'user';
+    
+    _currentSession = AuthSession(
+      accessToken: session['accessToken'],
+      refreshToken: session['refreshToken'],
+      userId: user['id'],
+      role: role,
+    );
+    
+    _username = user['id'];
+    _roleName = role;
+  }
+
+  Future<void> logout() async {
+    _currentSession = null;
+    clear();
+  }
+
+  Map<String, dynamic> _decodeJwt(String token) {
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3) return {};
+      return jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))));
+    } catch (_) { return {}; }
+  }
+
+  // ==========================================
+  // الكود الأصلي لإدارة الصلاحيات (بدون تغيير)
+  // ==========================================
+
   Future<void> loadForCurrentUser(GraphQLClient client) async {
-    final userId = await LocalDatabase.instance.getCurrentUserId();
+    final userId = _currentSession?.userId ?? await LocalDatabase.instance.getCurrentUserId();
     if (userId == null || userId.isEmpty) {
       debugPrint('[Auth] No current user id');
       clear();
@@ -36,7 +100,6 @@ class AuthService {
     }
     _username = userId;
 
-    // 1) ط­ط§ظˆظ„ ط§ظ„ظ‚ط±ط§ط،ط© ظ…ظ† Hasura
     try {
       final ok = await _loadFromHasura(client, userId);
       if (ok) {
@@ -49,12 +112,9 @@ class AuthService {
       debugPrint('[Auth] Hasura load failed: $e');
     }
 
-    // 2) Fallback: ط§ظ‚ط±ط£ ظ…ظ† cache
     final ok = await _loadCache(userId);
     _applyRoleFilters();
-    if (!ok) {
-      debugPrint('[Auth] No cache for $userId â€” طµظ„ط§ط­ظٹط§طھ ظپط§ط±ط؛ط©');
-    }
+    if (!ok) debugPrint('[Auth] No cache for $userId');
   }
 
   Future<bool> _loadFromHasura(GraphQLClient client, String userId) async {
@@ -132,29 +192,16 @@ class AuthService {
     }
   }
 
-  /// v8.3.11 - filter admin-only permissions for cashier
   void _applyRoleFilters() {
     final role = (_roleName ?? '').toLowerCase().trim();
-    if (role.isEmpty) {
-      debugPrint('[Auth] v8.3.11 filter: role unknown - skipped');
-      return;
-    }
-    final isCashier = role.contains('cashier') ||
-                      role.contains('\u0643\u0627\u0634\u064A\u0631') ||
-                      role.contains('kasir');
-    if (!isCashier) {
-      return;
-    }
+    if (role.isEmpty) return;
+    final isCashier = role.contains('cashier') || role.contains('\u0643\u0627\u0634\u064A\u0631') || role.contains('kasir');
+    if (!isCashier) return;
     const adminOnly = <String>{
-      'settings.users',
-      'settings.users.create',
-      'settings.users.edit',
-      'settings.users.delete',
-      'sec.user_permissions',
+      'settings.users', 'settings.users.create', 'settings.users.edit',
+      'settings.users.delete', 'sec.user_permissions',
     };
-    final before = _permissions.length;
     _permissions.removeAll(adminOnly);
-    debugPrint('[Auth] v8.3.11 filter: $before -> ${_permissions.length}');
   }
 
   void clear() {
