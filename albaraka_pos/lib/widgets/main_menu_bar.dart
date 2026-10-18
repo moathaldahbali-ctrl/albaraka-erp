@@ -136,13 +136,13 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
                   label: 'تغيير كلمة المرور',
                   icon: Icons.password,
                   onPressed: null,
-                  permission: 'settings.users',
+                  permission: 'users.view',
                 ),
                 _perm(
                   label: 'فحص النظام',
                   icon: Icons.health_and_safety,
                   onPressed: null,
-                  permission: 'settings.users',
+                  permission: 'users.view',
                 ),
                 const Divider(height: 1),
                 _perm(
@@ -191,38 +191,38 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
                   label: 'حركة نقاط البيع',
                   icon: Icons.point_of_sale,
                   onPressed: onOpenPosReport,
-                  permission: 'reports.pos',
+                  permission: 'reports.pos_movement',
                 ),
                 _perm(
                   label: 'حركة الصناديق',
                   icon: Icons.account_balance_wallet,
                   onPressed: onOpenCashReport,
-                  permission: 'reports.cash',
+                  permission: 'reports.cash_movement',
                 ),
                 _perm(
                   label: 'حركة العملاء',
                   icon: Icons.people,
                   onPressed: onOpenCustomerReport,
-                  permission: 'reports.customers',
+                  permission: 'reports.customer_movement',
                 ),
                 const Divider(height: 1),
                 _perm(
                   label: 'بطاقة الصنف',
                   icon: Icons.badge,
                   onPressed: onOpenProductCard,
-                  permission: 'reports.stock',
+                  permission: 'reports.inventory',
                 ),
                 _perm(
                   label: 'رصيد الأصناف',
                   icon: Icons.assignment,
                   onPressed: onOpenStockBalance,
-                  permission: 'reports.stock',
+                  permission: 'reports.inventory',
                 ),
                 _perm(
                   label: 'الأصناف المنتهية',
                   icon: Icons.warning_amber,
                   onPressed: onOpenExpired,
-                  permission: 'reports.expired',
+                  permission: 'reports.expired_items',
                 ),
                 const Divider(height: 1),
                 _perm(
@@ -238,7 +238,7 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
                   label: 'الثيمات والألوان',
                   icon: Icons.palette,
                   onPressed: onOpenThemes,
-                  permission: 'settings.themes',
+                  permission: 'app.settings.themes',
                 ),
                 _perm(
                   label: 'بيانات الأصناف',
@@ -267,7 +267,7 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
                   label: 'إدارة المستخدمين',
                   icon: Icons.manage_accounts,
                   onPressed: onOpenUsersManage,
-                  permission: 'settings.users',
+                  permission: 'users.view',
                 ),
                 const Divider(),
                 _perm(
@@ -285,7 +285,7 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
             tooltip: 'مزامنة الآن',
             onPressed: onSync,
           ),
-          if (_canAny(['session.close_own', 'session.close_any']))
+          if (_canAny(['app.session.close_own', 'session.close_own']))
             IconButton(
               icon: const Icon(Icons.lock_outline),
               tooltip: 'إغلاق الوردية',
