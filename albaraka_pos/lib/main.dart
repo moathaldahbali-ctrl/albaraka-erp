@@ -16,9 +16,10 @@ import 'screens/settings/categories_tree_screen.dart';
 import 'screens/settings/product_import_screen.dart';
 import 'screens/settings/product_card_screen.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:graphql/client.dart';
 import 'package:intl/intl.dart' hide TextDirection;
+import 'core/env.dart';
+import 'services/graphql_client_service.dart';
 
 import 'db/local_db.dart';
 import 'screens/login_screen.dart';
@@ -35,21 +36,14 @@ import 'core/bootstrap/bootstrap_result.dart';
 import 'screens/splash_screen.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await dotenv.load();
+  await Env.load();
+await GraphQLClientService.instance.initialize();
   await LocalDatabase.instance.database;
   await ThemeProvider.instance.load();
   runApp(const AlbarakaApp());
 }
 
-final GraphQLClient gqlClient = GraphQLClient(
-  link: HttpLink(
-    'https://eewgyrglhvkxjwzevcwm.hasura.ap-southeast-1.nhost.run/v1/graphql',
-    defaultHeaders: {
-      'x-hasura-admin-secret': dotenv.env['HASURA_ADMIN_SECRET'] ?? '',
-    },
-  ),
-  cache: GraphQLCache(store: InMemoryStore()),
-);
+GraphQLClient get gqlClient => GraphQLClientService.instance.client;
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 class AlbarakaApp extends StatefulWidget {
@@ -344,7 +338,7 @@ class _HomePageState extends State<HomePage> {
   /// v8.3.8.x-FIX4: فحص شبكة صريح — لا يعتمد على Hasura
   Future<bool> _checkNetwork() async {
     try {
-      final sock = await Socket.connect("eewgyrglhvkxjwzevcwm.hasura.ap-southeast-1.nhost.run", 443,
+      final sock = await Socket.connect(Env.hasuraHost, 443,
           timeout: const Duration(seconds: 3));
       sock.destroy();
       return true;
@@ -521,24 +515,19 @@ class _HomePageState extends State<HomePage> {
 
     // 2. Sync user permissions (new)
     try {
-      final secret = dotenv.env['HASURA_ADMIN_SECRET'] ?? '';
-      if (secret.isEmpty) {
-        debugPrint('WARNING: HASURA_ADMIN_SECRET not found in .env');
-      } else {
-        final result = await UserSyncService.syncUserPermissions(secret);
-        debugPrint('User permissions sync: ${result.message}');
-        if (!result.success && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(result.message),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      debugPrint('User permissions sync error: $e');
-    }
+  final result = await UserSyncService.syncUserPermissions(gqlClient);
+  debugPrint('User permissions sync: ${result.message}');
+  if (!result.success && mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.message),
+        backgroundColor: Colors.red,
+      ),
+    );
+  }
+} catch (e) {
+  debugPrint('User permissions sync error: $e');
+}
 
     if (mounted) setState(() => _syncing = false);
   }
