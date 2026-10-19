@@ -12,3 +12,12 @@ data/receipts/
 ADMIN_SECRET.txt.txt
 albaraka_pos/.env
 albaraka_pos/*.env*
+
+# === pre-v8.3.13-merge cleanup (2026-10-19) ===
+*.bak
+*.bak_*
+albaraka_pos/windows/runner/Release/
+backups/
+archive_from_C/
+archive_from_pos/
+albaraka_pos/devtools_options.yaml
