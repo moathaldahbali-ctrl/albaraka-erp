@@ -21,3 +21,9 @@ backups/
 archive_from_C/
 archive_from_pos/
 albaraka_pos/devtools_options.yaml
+# === C.4.8 post-merge DB cleanup (2026-10-19) ===
+# أي نسخة احتياطية من القاعدة المحلية (بأي امتداد) لا يجوز تعقبها
+albaraka_local.db
+*.db.bak
+archive_from_C/**/*.db
+backups/**/*.db
