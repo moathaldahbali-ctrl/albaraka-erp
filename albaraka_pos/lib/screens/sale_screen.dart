@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../db/local_db.dart';
 import '../widgets/payment_dialog.dart';
 import '../services/receipt_service.dart';
+import '../services/auth_service.dart';   // v8.3.9
 
 class InvoiceItem {
   final String productId;
@@ -88,6 +89,10 @@ class _SaleScreenState extends State<SaleScreen> {
   bool _saving = false;
   bool _printing = false;
   Timer? _draftTimer;
+
+  // --- v8.3.12-B Barcode State ---
+  String _barcodeBuffer = '';
+  DateTime _lastKeyTime = DateTime.now();
 
   String _paymentMethod = 'cash';
   String? _selectedCategory;
@@ -263,10 +268,15 @@ class _SaleScreenState extends State<SaleScreen> {
     _scheduleDraftSave();
   }
   Future<void> _openProductPicker() async {
+    // v8.3.9 - same cashier filter applies inside the F4 picker.
+    final hideZero = AuthService.instance.roleName == 'Cashier';
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (_) => ProductPickerDialog(
-        search: (q) => LocalDatabase.instance.searchProducts(q),
+        search: (q) => LocalDatabase.instance.searchProducts(
+          q,
+          hideZeroStock: hideZero,
+        ),
       ),
     );
     if (result == null) return;
@@ -281,9 +291,12 @@ class _SaleScreenState extends State<SaleScreen> {
   }
 
   Future<void> _loadProducts(String query) async {
+    // v8.3.9 - Cashier does not see sold-out (stock_qty <= 0) items.
+    final hideZero = AuthService.instance.roleName == 'Cashier';
     final results = await LocalDatabase.instance.searchProducts(
       query,
       categorySlug: _selectedCategory,
+      hideZeroStock: hideZero,
     );
     if (!mounted) return;
     setState(() {
@@ -523,6 +536,26 @@ class _SaleScreenState extends State<SaleScreen> {
   Future<void> _saveInvoice() async {
     if (_invoice.isEmpty || _saving) return;
 
+    // FIX: block save if any item isOverStock (Rule 5)
+    final overStockItems = _invoice.where((it) => it.isOverStock).toList();
+    if (overStockItems.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('تجاوز المخزون: ' + overStockItems.length.toString() + ' صنف'),
+        backgroundColor: Colors.red,
+      ));
+      return;
+    }
+
+    // FIX: block save if any qty<=0 (Rule 5)
+    final zeroItems = _invoice.where((it) => it.quantity <= 0).toList();
+    if (zeroItems.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('كمية صفر: ' + zeroItems.length.toString() + ' صنف'),
+        backgroundColor: Colors.red,
+      ));
+      return;
+    }
+
     final saveConfirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -673,6 +706,7 @@ class _SaleScreenState extends State<SaleScreen> {
       },
       child: Focus(
         autofocus: true,
+        onKeyEvent: _handleKeyEvent,
         child: Scaffold(
           appBar: AppBar(
             title: const Text('فاتورة جديدة'),
@@ -1228,6 +1262,44 @@ class _SaleScreenState extends State<SaleScreen> {
         ],
       ),
     );
+  }
+
+    // --- v8.3.12-B Barcode Handler ---
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+    final now = DateTime.now();
+    final diff = now.difference(_lastKeyTime).inMilliseconds;
+    _lastKeyTime = now;
+
+    if (diff > 100) {
+      _barcodeBuffer = '';
+    }
+
+    if (event.character != null && event.character!.isNotEmpty) {
+      if (event.logicalKey == LogicalKeyboardKey.enter ||
+          event.logicalKey == LogicalKeyboardKey.numpadEnter ||
+          event.logicalKey == LogicalKeyboardKey.escape) {
+        // ignore
+      } else {
+        _barcodeBuffer += event.character!;
+        return KeyEventResult.ignored;
+      }
+    }
+
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      if (_barcodeBuffer.length >= 4 && diff < 100) {
+        final barcode = _barcodeBuffer;
+        _barcodeBuffer = '';
+        _searchCtrl.text = barcode;
+        _loadProducts(barcode);
+        _submitFirstResult(barcode);
+        return KeyEventResult.handled;
+      }
+      _barcodeBuffer = '';
+    }
+    return KeyEventResult.ignored;
   }
 
   Widget _buildActionButtons() {

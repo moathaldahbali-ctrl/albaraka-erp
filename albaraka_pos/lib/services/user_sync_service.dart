@@ -17,20 +17,10 @@ class SyncResult {
 
 /// خدمة مزامنة مشتركة — تُستخدم من أي مكان في التطبيق
 class UserSyncService {
-  static const String _hasuraUrl =
-      'https://eewgyrglhvkxjwzevcwm.hasura.ap-southeast-1.nhost.run/v1/graphql';
-
   /// مزامنة صلاحيات المستخدمين (override)
-  static Future<SyncResult> syncUserPermissions(String secret) async {
+  /// v8.3.12.5: يستقبل client موحّد من GraphQLClientService.
+  static Future<SyncResult> syncUserPermissions(GraphQLClient client) async {
     try {
-      final httpLink = HttpLink(
-        _hasuraUrl,
-        defaultHeaders: {
-          'x-hasura-admin-secret': secret,
-        },
-      );
-      final client = GraphQLClient(link: httpLink, cache: GraphQLCache());
-
       final count = await syncUserPermissionsOverride(client);
 
       return SyncResult(

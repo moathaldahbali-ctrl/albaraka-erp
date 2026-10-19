@@ -123,6 +123,25 @@ class LocalDatabase {
           await _addColumnIfMissing(db, 'categories_local', 'parent_slug', 'TEXT');
           debugPrint('[DB] v19 -> v20: categories_local.parent_id added');
         }
+        if (oldVersion < 21) {
+          // v8.3.10 — fix legacy UUID role_ids (v18 dropped roles_local
+          // and recreated with name-based ids, orphaning user_roles_local)
+          await db.execute('''
+            UPDATE user_roles_local
+            SET role_id = (
+              CASE role_id
+                WHEN '44444444-4444-4444-4444-444444444441' THEN 'General_Manager'
+                WHEN '44444444-4444-4444-4444-444444444442' THEN 'Store_Manager'
+                WHEN '44444444-4444-4444-4444-444444444443' THEN 'Accountant'
+                WHEN '44444444-4444-4444-4444-444444444444' THEN 'Inventory_Clerk'
+                WHEN '44444444-4444-4444-4444-444444444445' THEN 'Cashier'
+                ELSE role_id
+              END
+            )
+            WHERE role_id LIKE '44444444-4444-4444-4444-%'
+          ''');
+          debugPrint('[DB] v20 -> v21: user_roles_local UUIDs mapped to role codes');
+        }
       },
     );
   }
@@ -146,6 +165,19 @@ class LocalDatabase {
       });
     }
     return result;
+  }
+
+  /// G1 — خريطة slug → name (للعرض بالعربية)
+  Future<Map<String, String>> getCategoryNameMap() async {
+    final db = await database;
+    final rows = await db.query('categories_local', columns: ['slug', 'name']);
+    final map = <String, String>{};
+    for (final r in rows) {
+      final slug = r['slug'] as String?;
+      final name = r['name'] as String?;
+      if (slug != null && name != null) map[slug] = name;
+    }
+    return map;
   }
   Future<void> _addColumnIfMissing(Database db, String table, String column, String definition) async {
     final info = await db.rawQuery('PRAGMA table_info($table)');
@@ -616,7 +648,10 @@ class LocalDatabase {
     ''', args);
   }
   Future<List<Map<String, dynamic>>> searchProducts(
-    String query, {String? categorySlug}) async {
+    String query, {
+    String? categorySlug,
+    bool hideZeroStock = false,   // v8.3.9 - Cashier filter
+  }) async {
     final db = await database;
     final trimmed = query.trim();
     final whereParts = <String>[];
@@ -625,6 +660,11 @@ class LocalDatabase {
     if (categorySlug != null && categorySlug.isNotEmpty) {
       whereParts.add('category_slug = ?');
       args.add(categorySlug);
+    }
+    // v8.3.9 - hide zero/sold-out items from cashier.
+    // NULL = no stock_balance row -> treated as unlimited -> keep visible.
+    if (hideZeroStock) {
+      whereParts.add('(stock_qty IS NULL OR stock_qty > 0)');
     }
     if (trimmed.isNotEmpty) {
       final words = trimmed
@@ -646,6 +686,11 @@ class LocalDatabase {
       final exactArgs = <dynamic>[];
       if (categorySlug != null && categorySlug.isNotEmpty) {
         exactWhere.add('category_slug = ?'); exactArgs.add(categorySlug);
+      }
+      // v8.3.9 - same filter applies to exact SKU lookup
+      // (prevents showing sold-out items when cashier scans a barcode)
+      if (hideZeroStock) {
+        exactWhere.add('(stock_qty IS NULL OR stock_qty > 0)');
       }
       exactWhere.add('sku = ?'); exactArgs.add(trimmed);
 

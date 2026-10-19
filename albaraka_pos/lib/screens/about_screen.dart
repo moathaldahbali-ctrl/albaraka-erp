@@ -1,3 +1,4 @@
+import '../core/env.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' hide TextDirection;
@@ -28,8 +29,7 @@ class _AboutScreenState extends State<AboutScreen> {
   static const String kBranchName = 'الفرع الرئيسي';
   static const String kBranchAddress = 'صنعاء — ش بيحان المتفرع من ش 22 مايو';
   static const String kBranchPhone = '772025928';
-  static const String kServerEndpoint =
-      'eewgyrglhvkxjwzevcwm.hasura.ap-southeast-1.nhost.run';
+  static String get kServerEndpoint => Env.hasuraHost;
 
   @override
   void initState() {
@@ -93,7 +93,7 @@ class _AboutScreenState extends State<AboutScreen> {
                             'assets/logo_color.png',
                             width: 100,
                             height: 100,
-                            errorBuilder: (_, __, ___) => Icon(
+                            errorBuilder: (_, _, _) => Icon(
                               Icons.store,
                               size: 80,
                               color: theme.colorScheme.primary,

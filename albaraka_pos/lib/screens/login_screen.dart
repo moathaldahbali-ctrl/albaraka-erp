@@ -3,6 +3,9 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../db/local_db.dart';
+import '../core/app_constants.dart';
+import '../core/env.dart';
+import '../services/auth_service.dart';
 
 class LoginScreen extends StatefulWidget {
   final VoidCallback onLoginSuccess;
@@ -91,7 +94,6 @@ class _LoginScreenState extends State<LoginScreen> {
         setState(() => _error = 'مقفل. حاول بعد $mins دقيقة');
         return;
       } else {
-        // القفل انتهى — صفّر العدّاد تلقائياً
         await LocalDatabase.instance.resetFailedAttempts(user['id'] as String);
         await _loadUsers();
       }
@@ -99,11 +101,29 @@ class _LoginScreenState extends State<LoginScreen> {
 
     setState(() { _submitting = true; _error = null; });
 
-    final salt = user['pin_salt'] as String? ?? '';
-    final expectedHash = user['pin_hash'] as String? ?? '';
-    final computedHash = _hashPin(salt, pin);
+    bool isSuccess = false;
+    String? errorMessage;
 
-    if (computedHash == expectedHash) {
+    if (Env.isJwtMode) {
+      try {
+        final username = user['username'] as String? ?? '';
+        await AuthService.instance.loginWithPin(username, pin);
+        isSuccess = true;
+      } catch (e) {
+        errorMessage = e.toString().replaceAll('Exception: ', '');
+      }
+    } else {
+      final salt = user['pin_salt'] as String? ?? '';
+      final expectedHash = user['pin_hash'] as String? ?? '';
+      final computedHash = _hashPin(salt, pin);
+      if (computedHash == expectedHash) {
+        isSuccess = true;
+      } else {
+        errorMessage = 'PIN خطأ';
+      }
+    }
+
+    if (isSuccess) {
       await LocalDatabase.instance.resetFailedAttempts(user['id'] as String);
       final db = await LocalDatabase.instance.database;
       await db.rawInsert(
@@ -131,7 +151,7 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() {
         _error = failed >= 5
             ? '5 محاولات فاشلة. مقفل 5 دقائق.'
-            : 'PIN خطأ ($failed/5)';
+            : '${errorMessage ?? 'PIN خطأ'} ($failed/5)';
         _submitting = false;
         _pinController.clear();
       });
@@ -142,7 +162,6 @@ class _LoginScreenState extends State<LoginScreen> {
       });
     }
   }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -250,9 +269,9 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
                   const SizedBox(height: 24),
-                  const Text(
-                    'v9.4.6 • 2026-10-10',
-                    style: TextStyle(fontSize: 11, color: Colors.grey),
+                  Text(
+                    '${AppConstants.kVersion} • ${AppConstants.kVersionDate}',
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
                   ),
                 ],
               ),

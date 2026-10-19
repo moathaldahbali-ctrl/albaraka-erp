@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:io';
 import 'widgets/main_menu_bar.dart';
 import 'screens/reports/pos_activity_screen.dart';
 import 'screens/reports/cash_activity_screen.dart';
@@ -14,9 +16,10 @@ import 'screens/settings/categories_tree_screen.dart';
 import 'screens/settings/product_import_screen.dart';
 import 'screens/settings/product_card_screen.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:graphql/client.dart';
 import 'package:intl/intl.dart' hide TextDirection;
+import 'core/env.dart';
+import 'services/graphql_client_service.dart';
 
 import 'db/local_db.dart';
 import 'screens/login_screen.dart';
@@ -28,25 +31,19 @@ import 'sync/sync_manager.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_provider.dart';
 import 'core/app_initializer.dart';
+import 'core/app_constants.dart';
 import 'core/bootstrap/bootstrap_result.dart';
 import 'screens/splash_screen.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await dotenv.load();
+  await Env.load();
+await GraphQLClientService.instance.initialize();
   await LocalDatabase.instance.database;
   await ThemeProvider.instance.load();
   runApp(const AlbarakaApp());
 }
 
-final GraphQLClient gqlClient = GraphQLClient(
-  link: HttpLink(
-    'https://eewgyrglhvkxjwzevcwm.hasura.ap-southeast-1.nhost.run/v1/graphql',
-    defaultHeaders: {
-      'x-hasura-admin-secret': dotenv.env['HASURA_ADMIN_SECRET'] ?? '',
-    },
-  ),
-  cache: GraphQLCache(store: InMemoryStore()),
-);
+GraphQLClient get gqlClient => GraphQLClientService.instance.client;
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 class AlbarakaApp extends StatefulWidget {
@@ -269,7 +266,7 @@ class _HomePageState extends State<HomePage> {
   static const Color kBrandGreen = Color(0xFF0D4722);
   static const Color kBrandGold = Color(0xFFD4AF37);
   static const String kBranchName = 'الفرع الرئيسي';
-  static const String kVersion = 'v9.4.6';
+  static const String kVersion = AppConstants.kVersion;
 
   // ------------ State ------------
   String? _cashierName;
@@ -279,6 +276,9 @@ class _HomePageState extends State<HomePage> {
   bool _syncing = false;
   int _pendingSales = 0;
 
+  // v8.3.8.x-FIX8: مؤقت لفحص النت دورياً
+  Timer? _netTimer;
+
   @override
   void initState() {
     super.initState();
@@ -286,14 +286,41 @@ class _HomePageState extends State<HomePage> {
     _loadLocalThenSync();
     _refreshPendingCount();
     _loadPermissions();
+    _startNetTimer();
   }
+
+  /// v8.3.8.x-FIX8: يبدأ مؤقتاً لفحص النت كل 5 ثوان
+  void _startNetTimer() {
+    _netTimer?.cancel();
+    _netTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
+      final online = await _checkNetwork();
+      if (!mounted) return;
+      final newError = online ? null : "لا يوجد إنترنت — نعرض البيانات المحفوظة";
+      if (_syncError != newError) {
+        setState(() => _syncError = newError);
+        debugPrint("[NET_TIMER] online=" + online.toString());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _netTimer?.cancel();
+    super.dispose();
+  }
+
 
   Future<void> _loadPermissions() async {
     try {
       await AuthService.instance.loadForCurrentUser(gqlClient);
+      final a = AuthService.instance;
+      debugPrint('[PERMS] role=${a.roleName} count=${a.permissions.length} '
+          'hasUsers=${a.has("settings.users")} '
+          'hasSec=${a.has("sec.user_permissions")}');
     } catch (e) {
       debugPrint('Auth load error: $e');
     }
+    if (mounted) setState(() {});
   }
 
   // ------------ Data ------------
@@ -308,8 +335,29 @@ class _HomePageState extends State<HomePage> {
     setState(() => _pendingSales = count);
   }
 
+  /// v8.3.8.x-FIX4: فحص شبكة صريح — لا يعتمد على Hasura
+  Future<bool> _checkNetwork() async {
+    try {
+      final sock = await Socket.connect(Env.hasuraHost, 443,
+          timeout: const Duration(seconds: 3));
+      sock.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _loadLocalThenSync() async {
     final local = await LocalDatabase.instance.getAllCurrencies();
+    // v8.3.8.x-FIX4: فحص شبكة صريح أولاً
+    final online = await _checkNetwork();
+    debugPrint("[NET_CHECK] online=" + online.toString());
+    if (mounted) {
+      setState(() {
+        _syncError = online ? null : "لا يوجد إنترنت — نعرض البيانات المحفوظة";
+      });
+    }
+
     if (!mounted) return;
     setState(() {
       _currencies = local;
@@ -317,6 +365,37 @@ class _HomePageState extends State<HomePage> {
     });
 
     setState(() => _syncing = true);
+
+    // v8.3.8.x-FIX: مزامنة مستقلة — قبل Big Query حتى تعمل حتى لو فشل جلب البيانات
+    try {
+      await SyncManager.instance.syncPendingSessions(gqlClient);
+      await SyncManager.instance.syncPendingCustomers(gqlClient);
+      final syncEarly = await SyncManager.instance.syncPendingSales(gqlClient);
+      await _refreshPendingCount();
+      debugPrint("[SYNC_EARLY] synced=" + syncEarly.synced.toString() + " failed=" + syncEarly.failed.toString());
+      // v8.3.8.x-FIX6: _syncError يُعيَّن حصرياً من _checkNetwork
+      if (syncEarly.synced > 0 && mounted) {
+        ScaffoldMessenger.of(navigatorKey.currentContext ?? context).showSnackBar(
+          SnackBar(
+            content: Text("تمت مزامنة " + syncEarly.synced.toString() + " فاتورة"),
+            backgroundColor: Colors.green.shade700,
+          ),
+        );
+      }
+    } catch (e2, st2) {
+      debugPrint("[SYNC_EARLY_ERROR] " + e2.toString());
+      debugPrint("[SYNC_EARLY_STACK] " + st2.toString());
+      final earlyErr = e2.toString();
+      final earlyIsNet = earlyErr.contains("SocketException") || earlyErr.contains("Failed host lookup") || earlyErr.contains("ClientException") || earlyErr.contains("TimeoutException");
+      debugPrint("[SYNC_EARLY_DIAG] isNetworkError=" + earlyIsNet.toString());
+      if (mounted) {
+        setState(() {
+          _syncError = earlyIsNet ? "لا يوجد إنترنت — نعرض البيانات المحفوظة" : null;
+          _syncing = false;
+        });
+      }
+    }
+
     try {
       final result = await gqlClient.query(
         QueryOptions(
@@ -325,9 +404,6 @@ class _HomePageState extends State<HomePage> {
               currencies { id code name exchange_rate }
               categories { slug name }
               customers { id code name account_number phone credit_limit notes is_active }
-              users { id username display_name email branch_id pin_hash pin_salt is_active }
-              roles { id name description }
-              user_roles { user_id role_id }
               products {
                 id
                 name
@@ -365,20 +441,9 @@ class _HomePageState extends State<HomePage> {
               .cast<Map<String, dynamic>>();
       await LocalDatabase.instance.upsertCustomers(customersList);
 
-      final usersList =
-          (result.data?['users'] as List<dynamic>? ?? [])
-              .cast<Map<String, dynamic>>();
-      await LocalDatabase.instance.upsertUsers(usersList);
+      // v8.3.8.x-FIX: users sync مُلغى — Hasura users فارغ. يُدار عبر UserSyncService.
 
-      final rolesList =
-          (result.data?['roles'] as List<dynamic>? ?? [])
-              .cast<Map<String, dynamic>>();
-      await LocalDatabase.instance.upsertRoles(rolesList);
 
-      final userRolesList =
-          (result.data?['user_roles'] as List<dynamic>? ?? [])
-              .cast<Map<String, dynamic>>();
-      await LocalDatabase.instance.upsertUserRoles(userRolesList);
 
       final productsRaw = (result.data?['products'] as List<dynamic>? ?? []);
       final productsList = <Map<String, dynamic>>[];
@@ -426,37 +491,14 @@ class _HomePageState extends State<HomePage> {
       setState(() {
         _currencies = refreshed;
         _syncError = null;
-      });
-
-      // v7.4/8: sessions before sales (FK)
-      await SyncManager.instance.syncPendingSessions(gqlClient);
-      await SyncManager.instance.syncPendingCustomers(gqlClient);
-      final syncResult =
-          await SyncManager.instance.syncPendingSales(gqlClient);
-      await _refreshPendingCount();
-
-      if (!mounted) return;
-      setState(() => _syncing = false);
-
-      if (syncResult.synced > 0) {
-        ScaffoldMessenger.of(navigatorKey.currentContext ?? context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'تمت مزامنة ${syncResult.synced} فاتورة' +
-                  (syncResult.failed > 0
-                      ? ' — فشل ${syncResult.failed}'
-                      : ''),
-            ),
-            backgroundColor: Colors.green.shade700,
-          ),
-        );
-      }
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _syncError = 'لا يوجد إنترنت — نعرض البيانات المحفوظة';
         _syncing = false;
       });
+
+    } catch (e, st) {
+      // v8.3.8.x-FIX3: Big Query غير حرج — لا يؤثر على حالة الاتصال
+      debugPrint("[BIG_QUERY_ERROR] " + e.toString());
+      debugPrint("[BIG_QUERY_STACK] " + st.toString());
+      if (mounted) setState(() => _syncing = false);
     }
   }
 
@@ -473,24 +515,19 @@ class _HomePageState extends State<HomePage> {
 
     // 2. Sync user permissions (new)
     try {
-      final secret = dotenv.env['HASURA_ADMIN_SECRET'] ?? '';
-      if (secret.isEmpty) {
-        debugPrint('WARNING: HASURA_ADMIN_SECRET not found in .env');
-      } else {
-        final result = await UserSyncService.syncUserPermissions(secret);
-        debugPrint('User permissions sync: ${result.message}');
-        if (!result.success && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(result.message),
-              backgroundColor: Colors.red,
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      debugPrint('User permissions sync error: $e');
-    }
+  final result = await UserSyncService.syncUserPermissions(gqlClient);
+  debugPrint('User permissions sync: ${result.message}');
+  if (!result.success && mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.message),
+        backgroundColor: Colors.red,
+      ),
+    );
+  }
+} catch (e) {
+  debugPrint('User permissions sync error: $e');
+}
 
     if (mounted) setState(() => _syncing = false);
   }
@@ -564,14 +601,26 @@ class _HomePageState extends State<HomePage> {
             onOpenCustomerReport: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CustomerActivityScreen())),
             onOpenProductCard: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProductCardScreen())),
             onOpenStockBalance: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StockBalanceScreen())),
+            onOpenProductsManage: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StockBalanceScreen())),
             onOpenAbout: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AboutScreen())),
             onOpenExpired: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ExpiredProductsScreen())),
             onOpenAlerts: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AlertsScreen())),
             onOpenCategoriesTree: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CategoriesTreeScreen())),
             onOpenProductImport: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProductImportScreen())),
+            // [REMOVED v8.3.8.x] onOpenProductList — duplicate of onOpenProductsManage
             onOpenCustomersManage: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CustomersManageScreen())),
             onOpenThemes: () => ThemePickerDialog.show(context),
             onOpenUsersManage: () {
+              final allowed =
+                  AuthService.instance.has('sec.user_permissions') ||
+                  AuthService.instance.has('settings.users');
+              if (!allowed) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text(
+                    '\u063A\u064A\u0631 \u0645\u0635\u0631\u062D')),
+                );
+                return;
+              }
               Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const UsersScreen()),
