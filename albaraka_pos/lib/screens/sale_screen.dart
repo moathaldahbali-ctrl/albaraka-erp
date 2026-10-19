@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import '../db/local_db.dart';
 import '../widgets/payment_dialog.dart';
 import '../services/receipt_service.dart';
-import '../services/auth_service.dart';   // v8.3.9
 
 class InvoiceItem {
   final String productId;
@@ -268,8 +267,8 @@ class _SaleScreenState extends State<SaleScreen> {
     _scheduleDraftSave();
   }
   Future<void> _openProductPicker() async {
-    // v8.3.9 - same cashier filter applies inside the F4 picker.
-    final hideZero = AuthService.instance.roleName == 'Cashier';
+    // v8.3.9 (ADR-017) - hide zero/negative-stock for ALL roles in sale screen.
+    const hideZero = true;
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (_) => ProductPickerDialog(
@@ -291,8 +290,8 @@ class _SaleScreenState extends State<SaleScreen> {
   }
 
   Future<void> _loadProducts(String query) async {
-    // v8.3.9 - Cashier does not see sold-out (stock_qty <= 0) items.
-    final hideZero = AuthService.instance.roleName == 'Cashier';
+    // v8.3.9 (ADR-017) - hide zero/negative-stock for ALL roles in sale screen.
+    const hideZero = true;
     final results = await LocalDatabase.instance.searchProducts(
       query,
       categorySlug: _selectedCategory,
