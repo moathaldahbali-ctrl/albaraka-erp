@@ -26,4 +26,4 @@ albaraka_pos/devtools_options.yaml
 albaraka_local.db
 *.db.bak
 archive_from_C/**/*.db
-backups/**/*.db
+backups/**/*.dbbackups/**/*.env*
