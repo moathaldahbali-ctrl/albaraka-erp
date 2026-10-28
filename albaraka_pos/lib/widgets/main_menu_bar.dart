@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../services/auth_service.dart';
 
 /// v9.3 — شريط القوائم مع فلترة حسب الصلاحيات
@@ -22,6 +23,9 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback? onOpenCategoriesTree;
   final VoidCallback? onOpenProductImport;
   final VoidCallback? onOpenProductList;
+  final VoidCallback? onOpenSaleReturn;
+  final VoidCallback? onOpenPurchaseInvoice;
+  final VoidCallback? onOpenSuppliersManage;
 
   const MainMenuBar({
     super.key,
@@ -43,7 +47,10 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
     this.onOpenCategoriesTree,
     this.onOpenProductImport,
     this.onOpenProductList,
+    this.onOpenSaleReturn,
     this.onOpenUsersManage,
+    this.onOpenPurchaseInvoice,
+    this.onOpenSuppliersManage,
   });
 
   @override
@@ -70,10 +77,7 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
       trailingIcon: enabled
           ? null
           : const Icon(Icons.lock, size: 13, color: Colors.grey),
-      child: Text(
-        label,
-        style: TextStyle(color: enabled ? null : Colors.grey),
-      ),
+      child: Text(label, style: TextStyle(color: enabled ? null : Colors.grey)),
     );
   }
 
@@ -81,13 +85,14 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
   Widget? _menu(String label, List<Widget?> children) {
     final visible = children.whereType<Widget>().toList();
     // v9.3 — strip orphan dividers (leading + trailing)
-    while (visible.isNotEmpty && visible.first is Divider) { visible.removeAt(0); }
-    while (visible.isNotEmpty && visible.last is Divider) { visible.removeAt(visible.length - 1); }
+    while (visible.isNotEmpty && visible.first is Divider) {
+      visible.removeAt(0);
+    }
+    while (visible.isNotEmpty && visible.last is Divider) {
+      visible.removeAt(visible.length - 1);
+    }
     if (visible.isEmpty) return null;
-    return SubmenuButton(
-      menuChildren: visible,
-      child: Text(label),
-    );
+    return SubmenuButton(menuChildren: visible, child: Text(label));
   }
 
   @override
@@ -123,7 +128,7 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
                   label: 'فاتورة جديدة',
                   icon: Icons.receipt_long,
                   onPressed: onNewSale,
-                  permission: 'sales.create',
+                  permission: 'ops.sales_invoice.create',
                 ),
                 const Divider(height: 1),
                 _perm(
@@ -145,11 +150,7 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
                   permission: 'users.view',
                 ),
                 const Divider(height: 1),
-                _perm(
-                  label: 'خروج',
-                  icon: Icons.logout,
-                  onPressed: onLogout,
-                ),
+                _perm(label: 'خروج', icon: Icons.logout, onPressed: onLogout),
               ]),
               // ============= العمليات =============
               _menu('العمليات', [
@@ -157,14 +158,21 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
                   label: 'فاتورة مبيعات',
                   icon: Icons.point_of_sale,
                   onPressed: onNewSale,
-                  permission: 'sales.create',
+                  permission: 'ops.sales_invoice.create',
                 ),
                 _perm(
-                  label: 'مرتجع مبيعات',
+                  label: '\u0645\u0631\u062a\u062c\u0639 \u0645\u0628\u064a\u0639\u0627\u062a',
                   icon: Icons.assignment_return,
-                  onPressed: null,
-                  permission: 'sales.return',
+                  onPressed: onOpenSaleReturn,
+                  permission: 'ops.sales_return.create',
                 ),
+                _perm(
+                  label: 'فاتورة مشتريات',
+                  icon: Icons.receipt_long,
+                  onPressed: onOpenPurchaseInvoice,
+                  permission: 'ops.purchase_invoice.create',
+                ),
+
                 _perm(
                   label: 'عرض سعر',
                   icon: Icons.request_quote,
@@ -255,7 +263,7 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
                   icon: Icons.upload_file,
                   onPressed: onOpenProductImport,
                 ),
-          // [REMOVED v8.3.8.x] 'قائمة المنتجات' — duplicate of 'بيانات الأصناف'
+                // [REMOVED v8.3.8.x] 'قائمة المنتجات' — duplicate of 'بيانات الأصناف'
                 _perm(
                   label: 'بيانات العملاء',
                   icon: Icons.people_alt,
@@ -263,6 +271,12 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
                   permission: 'customers.view',
                 ),
                 const Divider(height: 1),
+                _perm(
+                  label: 'بيانات الموردين',
+                  icon: Icons.local_shipping,
+                  onPressed: onOpenSuppliersManage,
+                  permission: 'settings.suppliers.view',
+                ),
                 _perm(
                   label: 'إدارة المستخدمين',
                   icon: Icons.manage_accounts,

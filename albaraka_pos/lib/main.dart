@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'widgets/main_menu_bar.dart';
 import 'screens/reports/pos_activity_screen.dart';
 import 'screens/reports/cash_activity_screen.dart';
@@ -11,16 +12,18 @@ import 'services/user_sync_service.dart';
 import 'screens/reports/expired_products_screen.dart';
 import 'screens/reports/alerts_screen.dart';
 import 'screens/settings/customers_manage_screen.dart';
+import 'screens/settings/suppliers_manage_screen.dart';
 import 'screens/settings/users_screen.dart';
 import 'screens/settings/categories_tree_screen.dart';
 import 'screens/settings/product_import_screen.dart';
 import 'screens/settings/product_card_screen.dart';
+
 import 'package:flutter/material.dart';
 import 'package:graphql/client.dart';
 import 'package:intl/intl.dart' hide TextDirection;
+
 import 'core/env.dart';
 import 'services/graphql_client_service.dart';
-
 import 'db/local_db.dart';
 import 'screens/login_screen.dart';
 import 'screens/sale_screen.dart';
@@ -34,10 +37,19 @@ import 'core/app_initializer.dart';
 import 'core/app_constants.dart';
 import 'core/bootstrap/bootstrap_result.dart';
 import 'screens/splash_screen.dart';
+import 'screens/operations/sale_return_screen.dart';
+import 'screens/operations/purchase_invoice_screen.dart';
+
+import 'core/bootstrap/health_check_bootstrapper.dart';
+import 'core/bootstrap/sync_bootstrapper.dart';
+import 'models/sidebar_item.dart';
+
+class _AbortReferenceUpdate implements Exception {}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Env.load();
-await GraphQLClientService.instance.initialize();
+  await GraphQLClientService.instance.initialize();
   await LocalDatabase.instance.database;
   await ThemeProvider.instance.load();
   runApp(const AlbarakaApp());
@@ -46,6 +58,7 @@ await GraphQLClientService.instance.initialize();
 GraphQLClient get gqlClient => GraphQLClientService.instance.client;
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
 class AlbarakaApp extends StatefulWidget {
   const AlbarakaApp({super.key});
 
@@ -91,7 +104,8 @@ class _AlbarakaAppState extends State<AlbarakaApp> {
       );
       if (!mounted) return;
 
-      final hasUser = rows.isNotEmpty &&
+      final hasUser =
+          rows.isNotEmpty &&
           (rows.first['value'] as String?)?.isNotEmpty == true;
 
       setState(() {
@@ -162,9 +176,8 @@ class _AlbarakaAppState extends State<AlbarakaApp> {
     } catch (e) {
       debugPrint('[Login] openSession failed: $e');
       if (!mounted) return;
-      ScaffoldMessenger.of(navigatorKey.currentContext ?? context).showSnackBar(
-        SnackBar(content: Text('openSession failed: $e')),
-      );
+      ScaffoldMessenger.of(navigatorKey.currentContext ?? context)
+          .showSnackBar(SnackBar(content: Text('openSession failed: $e')));
       return;
     }
 
@@ -239,9 +252,7 @@ class _AlbarakaAppState extends State<AlbarakaApp> {
 
     // Bootstrap تم — نتحقق من الجلسة
     if (_checking) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     if (!_loggedIn) {
       return LoginScreen(onLoginSuccess: _onLoginSuccess);
@@ -274,6 +285,9 @@ class _HomePageState extends State<HomePage> {
   bool _loading = true;
   String? _syncError;
   bool _syncing = false;
+  bool _cloudInProgress = false;
+  int? _runningSessionVersion;
+  int? _pendingSessionVersion;
   int _pendingSales = 0;
 
   // v8.3.8.x-FIX8: مؤقت لفحص النت دورياً
@@ -283,19 +297,29 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _loadCashierName();
-    _loadLocalThenSync();
     _refreshPendingCount();
-    _loadPermissions();
     _startNetTimer();
+    AuthService.instance.sessionVersion.addListener(_onSessionChanged);
+
+    if (AuthService.instance.hasActiveSession) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _runCloudPipeline();
+      });
+    } else {
+      _loadLocalInitial();
+    }
   }
 
   /// v8.3.8.x-FIX8: يبدأ مؤقتاً لفحص النت كل 5 ثوان
   void _startNetTimer() {
     _netTimer?.cancel();
     _netTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
+      if (!mounted || !AuthService.instance.hasActiveSession) return;
       final online = await _checkNetwork();
       if (!mounted) return;
-      final newError = online ? null : "لا يوجد إنترنت — نعرض البيانات المحفوظة";
+      final newError = online
+          ? null
+          : "لا يوجد إنترنت — نعرض البيانات المحفوظة";
       if (_syncError != newError) {
         setState(() => _syncError = newError);
         debugPrint("[NET_TIMER] online=" + online.toString());
@@ -305,22 +329,119 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    AuthService.instance.sessionVersion.removeListener(_onSessionChanged);
     _netTimer?.cancel();
     super.dispose();
   }
 
+  Future<void> _loadLocalInitial() async {
+    final local = await LocalDatabase.instance.getAllCurrencies();
+    if (!mounted) return;
+    setState(() {
+      _currencies = local;
+      _loading = false;
+    });
+  }
+
+  void _onSessionChanged() {
+    if (!mounted) return;
+    if (AuthService.instance.hasActiveSession) {
+      _runCloudPipeline();
+    }
+  }
+
+  bool _isCurrentFor(int v) =>
+      AuthService.instance.sessionVersion.value == v &&
+      AuthService.instance.hasActiveSession;
+
+  Future<void> _runCloudPipeline() async {
+    if (!AuthService.instance.hasActiveSession) return;
+    final myVersion = AuthService.instance.sessionVersion.value;
+
+    if (_cloudInProgress) {
+      if (_runningSessionVersion == myVersion) {
+        debugPrint('[CloudPipeline] dedupe v=' + myVersion.toString());
+        return;
+      }
+      _pendingSessionVersion = myVersion;
+      debugPrint('[CloudPipeline] queued v=' + myVersion.toString());
+      return;
+    }
+
+    _cloudInProgress = true;
+    _runningSessionVersion = myVersion;
+    try {
+      await _loadPermissions();
+      if (!_isCurrentFor(myVersion)) return;
+
+      await _loadLocalThenSync();
+      if (!_isCurrentFor(myVersion)) return;
+      try {
+        final db = await LocalDatabase.instance.database;
+        if (!_isCurrentFor(myVersion)) return;
+        final health = await HealthCheckBootstrapper(
+          client: gqlClient,
+          db: db,
+        ).run();
+        if (!_isCurrentFor(myVersion)) return;
+        if (!health.isOnline) return;
+        await SyncBootstrapper(client: gqlClient, db: db).run(enabled: true);
+      } catch (e) {
+        debugPrint('[CloudPipeline] health/sync error: ' + e.toString());
+      }
+    } finally {
+      _cloudInProgress = false;
+      final finishedVersion = _runningSessionVersion;
+      _runningSessionVersion = null;
+      final queued = _pendingSessionVersion;
+      _pendingSessionVersion = null;
+      if (queued != null && queued != finishedVersion) {
+        if (AuthService.instance.sessionVersion.value == queued &&
+            AuthService.instance.hasActiveSession) {
+          Future.microtask(() => _runCloudPipeline());
+        }
+      }
+    }
+  }
 
   Future<void> _loadPermissions() async {
+    if (!AuthService.instance.hasActiveSession) {
+      debugPrint('[PERMS] Skipped (no session)');
+      return;
+    }
+
+    final myVersion = AuthService.instance.sessionVersion.value;
+
     try {
       await AuthService.instance.loadForCurrentUser(gqlClient);
+
+      if (!_isCurrentFor(myVersion)) {
+        debugPrint(
+          '[PERMS] Discarded result (session changed '
+          'v=$myVersion -> ${AuthService.instance.sessionVersion.value})',
+        );
+        return;
+      }
+
       final a = AuthService.instance;
-      debugPrint('[PERMS] role=${a.roleName} count=${a.permissions.length} '
-          'hasUsers=${a.has("settings.users")} '
-          'hasSec=${a.has("sec.user_permissions")}');
+
+      debugPrint(
+        '[PERMS] role=${a.roleName} count=${a.permissions.length} '
+        'legacySalesCreate=${a.has("sales.create")} '
+        'opsSalesInvoiceCreate=${a.has("ops.sales_invoice.create")} '
+        'legacySalesReturn=${a.has("sales.return")} '
+        'opsSalesReturnCreate=${a.has("ops.sales_return.create")} '
+        'hasUsers=${a.has("settings.users")} '
+        'hasSec=${a.has("sec.user_permissions")}',
+      );
     } catch (e) {
       debugPrint('Auth load error: $e');
     }
-    if (mounted) setState(() {});
+
+    if (!mounted) return;
+    if (!_isCurrentFor(myVersion)) return;
+
+    setState(() {});
   }
 
   // ------------ Data ------------
@@ -338,8 +459,11 @@ class _HomePageState extends State<HomePage> {
   /// v8.3.8.x-FIX4: فحص شبكة صريح — لا يعتمد على Hasura
   Future<bool> _checkNetwork() async {
     try {
-      final sock = await Socket.connect(Env.hasuraHost, 443,
-          timeout: const Duration(seconds: 3));
+      final sock = await Socket.connect(
+        Env.hasuraHost,
+        443,
+        timeout: const Duration(seconds: 3),
+      );
       sock.destroy();
       return true;
     } catch (_) {
@@ -348,9 +472,17 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _loadLocalThenSync() async {
+    if (!AuthService.instance.hasActiveSession) {
+      debugPrint('[CLOUD_SKIP] no session at entry');
+      await _refreshPendingCount();
+      return;
+    }
+    final v0 = AuthService.instance.sessionVersion.value;
+
     final local = await LocalDatabase.instance.getAllCurrencies();
-    // v8.3.8.x-FIX4: فحص شبكة صريح أولاً
+    if (!_isCurrentFor(v0)) return;
     final online = await _checkNetwork();
+    if (!_isCurrentFor(v0)) return;
     debugPrint("[NET_CHECK] online=" + online.toString());
     if (mounted) {
       setState(() {
@@ -364,145 +496,192 @@ class _HomePageState extends State<HomePage> {
       _loading = false;
     });
 
+    if (!_isCurrentFor(v0)) return;
+
     setState(() => _syncing = true);
-
-    // v8.3.8.x-FIX: مزامنة مستقلة — قبل Big Query حتى تعمل حتى لو فشل جلب البيانات
     try {
-      await SyncManager.instance.syncPendingSessions(gqlClient);
-      await SyncManager.instance.syncPendingCustomers(gqlClient);
-      final syncEarly = await SyncManager.instance.syncPendingSales(gqlClient);
-      await _refreshPendingCount();
-      debugPrint("[SYNC_EARLY] synced=" + syncEarly.synced.toString() + " failed=" + syncEarly.failed.toString());
-      // v8.3.8.x-FIX6: _syncError يُعيَّن حصرياً من _checkNetwork
-      if (syncEarly.synced > 0 && mounted) {
-        ScaffoldMessenger.of(navigatorKey.currentContext ?? context).showSnackBar(
-          SnackBar(
-            content: Text("تمت مزامنة " + syncEarly.synced.toString() + " فاتورة"),
-            backgroundColor: Colors.green.shade700,
-          ),
+      try {
+        await SyncManager.instance.syncPendingSessions(gqlClient);
+        if (!_isCurrentFor(v0)) return;
+        await SyncManager.instance.syncPendingCustomers(gqlClient);
+        if (!_isCurrentFor(v0)) return;
+        final syncEarly = await SyncManager.instance.syncPendingSales(
+          gqlClient,
         );
-      }
-    } catch (e2, st2) {
-      debugPrint("[SYNC_EARLY_ERROR] " + e2.toString());
-      debugPrint("[SYNC_EARLY_STACK] " + st2.toString());
-      final earlyErr = e2.toString();
-      final earlyIsNet = earlyErr.contains("SocketException") || earlyErr.contains("Failed host lookup") || earlyErr.contains("ClientException") || earlyErr.contains("TimeoutException");
-      debugPrint("[SYNC_EARLY_DIAG] isNetworkError=" + earlyIsNet.toString());
-      if (mounted) {
-        setState(() {
-          _syncError = earlyIsNet ? "لا يوجد إنترنت — نعرض البيانات المحفوظة" : null;
-          _syncing = false;
-        });
-      }
-    }
-
-    try {
-      final result = await gqlClient.query(
-        QueryOptions(
-          document: gql('''
-            query {
-              currencies { id code name exchange_rate }
-              categories { slug name }
-              customers { id code name account_number phone credit_limit notes is_active }
-              products {
-                id
-                name
-                sku
-                standard_cost
-                sale_price
-                category { slug }
-                product_units { id unit_code conversion_factor is_default }
-                stock_balances(where: {warehouse_id: {_eq: "33333333-3333-3333-3333-333333333333"}}) {
-                  quantity
-                }
-              }
-            }
-          '''),
-          fetchPolicy: FetchPolicy.networkOnly,
-        ),
-      );
-
-      if (result.hasException) {
-        throw Exception(result.exception.toString());
-      }
-
-      final currenciesList =
-          (result.data?['currencies'] as List<dynamic>? ?? [])
-              .cast<Map<String, dynamic>>();
-      await LocalDatabase.instance.upsertCurrencies(currenciesList);
-
-      final categoriesList =
-          (result.data?['categories'] as List<dynamic>? ?? [])
-              .cast<Map<String, dynamic>>();
-      await LocalDatabase.instance.upsertCategories(categoriesList);
-
-      final customersList =
-          (result.data?['customers'] as List<dynamic>? ?? [])
-              .cast<Map<String, dynamic>>();
-      await LocalDatabase.instance.upsertCustomers(customersList);
-
-      // v8.3.8.x-FIX: users sync مُلغى — Hasura users فارغ. يُدار عبر UserSyncService.
-
-
-
-      final productsRaw = (result.data?['products'] as List<dynamic>? ?? []);
-      final productsList = <Map<String, dynamic>>[];
-      final unitsList = <Map<String, dynamic>>[];
-
-      for (final p in productsRaw) {
-        final cat = p['category'];
-        final categorySlug = (cat is Map) ? cat['slug'] : null;
-        final stocks = (p['stock_balances'] as List<dynamic>? ?? []);
-        final stockQty = stocks.isNotEmpty ? stocks.first['quantity'] : null;
-        final units = (p['product_units'] as List<dynamic>? ?? []);
-
-        final defaultUnit = units.firstWhere(
-          (u) => u['is_default'] == true,
-          orElse: () => units.isNotEmpty ? units.first : null,
+        if (!_isCurrentFor(v0)) return;
+        await _refreshPendingCount();
+        debugPrint(
+          "[SYNC_EARLY] synced=" +
+              syncEarly.synced.toString() +
+              " failed=" +
+              syncEarly.failed.toString(),
         );
-
-        productsList.add({
-          'id': p['id'],
-          'name': p['name'],
-          'sku': p['sku'],
-          'standard_cost': p['standard_cost'],
-          'sale_price': p['sale_price'],
-          'unit_id': defaultUnit != null ? defaultUnit['unit_code'] : null,
-          'category_slug': categorySlug,
-          'stock_qty': stockQty,
-        });
-
-        for (final u in units) {
-          unitsList.add({
-            'id': u['id'],
-            'product_id': p['id'],
-            'unit_code': u['unit_code'],
-            'conversion_factor': u['conversion_factor'],
-            'is_default': u['is_default'] == true,
+        if (syncEarly.synced > 0 && mounted) {
+          ScaffoldMessenger.of(navigatorKey.currentContext ?? context)
+              .showSnackBar(
+                SnackBar(
+                  content: Text(
+                    "تمت مزامنة " + syncEarly.synced.toString() + " فاتورة",
+                  ),
+                  backgroundColor: Colors.green.shade700,
+                ),
+              );
+        }
+      } catch (e2, st2) {
+        debugPrint("[SYNC_EARLY_ERROR] " + e2.toString());
+        debugPrint("[SYNC_EARLY_STACK] " + st2.toString());
+        final earlyIsNet =
+            e2.toString().contains("SocketException") ||
+            e2.toString().contains("Failed host lookup") ||
+            e2.toString().contains("ClientException") ||
+            e2.toString().contains("TimeoutException");
+        if (mounted) {
+          setState(() {
+            _syncError = earlyIsNet
+                ? "لا يوجد إنترنت — نعرض البيانات المحفوظة"
+                : null;
           });
         }
       }
 
-      await LocalDatabase.instance.upsertProducts(productsList);
-      await LocalDatabase.instance.upsertProductUnits(unitsList);
+      if (!_isCurrentFor(v0)) return;
 
-      final refreshed = await LocalDatabase.instance.getAllCurrencies();
-      if (!mounted) return;
-      setState(() {
-        _currencies = refreshed;
-        _syncError = null;
-        _syncing = false;
-      });
+      try {
+        final result = await gqlClient.query(
+          QueryOptions(
+            document: gql('''
+              query {
+                currencies { id code name exchange_rate }
+                categories { slug name }
+                customers { id code name account_number phone credit_limit notes is_active }
+                products {
+                  id name sku standard_cost sale_price
+                  category { slug }
+                  product_units { id unit_code conversion_factor is_default }
+                  stock_balances(where: {warehouse_id: {_eq: "33333333-3333-3333-3333-333333333333"}}) { quantity }
+                }
+              }
+            '''),
+            fetchPolicy: FetchPolicy.networkOnly,
+          ),
+        );
+        if (!_isCurrentFor(v0)) return;
+        if (result.hasException) throw Exception(result.exception.toString());
 
-    } catch (e, st) {
-      // v8.3.8.x-FIX3: Big Query غير حرج — لا يؤثر على حالة الاتصال
-      debugPrint("[BIG_QUERY_ERROR] " + e.toString());
-      debugPrint("[BIG_QUERY_STACK] " + st.toString());
+        final currenciesList =
+            (result.data?["currencies"] as List<dynamic>? ?? [])
+                .cast<Map<String, dynamic>>();
+        final categoriesList =
+            (result.data?["categories"] as List<dynamic>? ?? [])
+                .cast<Map<String, dynamic>>();
+        final customersList =
+            (result.data?["customers"] as List<dynamic>? ?? [])
+                .cast<Map<String, dynamic>>();
+        final productsRaw = result.data?["products"] as List<dynamic>? ?? [];
+
+        final productsList = <Map<String, dynamic>>[];
+        final unitsList = <Map<String, dynamic>>[];
+        for (final p in productsRaw) {
+          final cat = p["category"];
+          final categorySlug = (cat is Map) ? cat["slug"] : null;
+          final stocks = (p["stock_balances"] as List<dynamic>? ?? []);
+          final stockQty = stocks.isNotEmpty ? stocks.first["quantity"] : null;
+          final units = (p["product_units"] as List<dynamic>? ?? []);
+          final defaultUnit = units.firstWhere(
+            (u) => u["is_default"] == true,
+            orElse: () => units.isNotEmpty ? units.first : null,
+          );
+          productsList.add({
+            "id": p["id"],
+            "name": p["name"],
+            "sku": p["sku"],
+            "standard_cost": p["standard_cost"],
+            "sale_price": p["sale_price"],
+            "unit_id": defaultUnit != null ? defaultUnit["unit_code"] : null,
+            "category_slug": categorySlug,
+            "stock_qty": stockQty,
+          });
+          for (final u in units) {
+            unitsList.add({
+              "id": u["id"],
+              "product_id": p["id"],
+              "unit_code": u["unit_code"],
+              "conversion_factor": u["conversion_factor"],
+              "is_default": u["is_default"] == true ? 1 : 0,
+            });
+          }
+        }
+
+        if (!_isCurrentFor(v0)) return;
+
+        final db = await LocalDatabase.instance.database;
+        try {
+          await db.transaction((txn) async {
+            if (!_isCurrentFor(v0)) throw _AbortReferenceUpdate();
+            await LocalDatabase.instance.upsertCurrencies(
+              currenciesList,
+              txn: txn,
+            );
+            if (!_isCurrentFor(v0)) throw _AbortReferenceUpdate();
+            await LocalDatabase.instance.upsertCategories(
+              categoriesList,
+              txn: txn,
+            );
+            if (!_isCurrentFor(v0)) throw _AbortReferenceUpdate();
+            await LocalDatabase.instance.upsertCustomers(
+              customersList,
+              txn: txn,
+            );
+            if (!_isCurrentFor(v0)) throw _AbortReferenceUpdate();
+            await LocalDatabase.instance.upsertProducts(productsList, txn: txn);
+            if (!_isCurrentFor(v0)) throw _AbortReferenceUpdate();
+            await LocalDatabase.instance.upsertProductUnits(
+              unitsList,
+              txn: txn,
+            );
+            if (!_isCurrentFor(v0)) throw _AbortReferenceUpdate();
+          });
+
+          if (!_isCurrentFor(v0)) return;
+
+          final refreshed = await LocalDatabase.instance.getAllCurrencies();
+
+          if (!_isCurrentFor(v0)) return;
+
+          if (mounted) {
+            setState(() {
+              _currencies = refreshed;
+              _syncError = null;
+            });
+          }
+        } on _AbortReferenceUpdate {
+          debugPrint('[CloudSync] Aborted reference update (session changed)');
+          return;
+        }
+      } catch (e) {
+        final msg = e.toString();
+        debugPrint('[BIG_QUERY_ERROR] ' + msg);
+        if (mounted) {
+          setState(
+            () =>
+                _syncError = msg.contains("SocketException") ? "offline" : null,
+          );
+        }
+      }
+    } finally {
       if (mounted) setState(() => _syncing = false);
     }
   }
 
   Future<void> _manualSync() async {
+    if (!AuthService.instance.hasActiveSession) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تسجيل الدخول مطلوب للمزامنة')),
+        );
+      }
+      return;
+    }
     if (_syncing) return;
     setState(() {
       _syncing = true;
@@ -515,19 +694,16 @@ class _HomePageState extends State<HomePage> {
 
     // 2. Sync user permissions (new)
     try {
-  final result = await UserSyncService.syncUserPermissions(gqlClient);
-  debugPrint('User permissions sync: ${result.message}');
-  if (!result.success && mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(result.message),
-        backgroundColor: Colors.red,
-      ),
-    );
-  }
-} catch (e) {
-  debugPrint('User permissions sync error: $e');
-}
+      final result = await UserSyncService.syncUserPermissions(gqlClient);
+      debugPrint('User permissions sync: ${result.message}');
+      if (!result.success && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(result.message), backgroundColor: Colors.red),
+        );
+      }
+    } catch (e) {
+      debugPrint('User permissions sync error: $e');
+    }
 
     if (mounted) setState(() => _syncing = false);
   }
@@ -593,22 +769,59 @@ class _HomePageState extends State<HomePage> {
         children: [
           MainMenuBar(
             onNewSale: _openSaleScreen,
+            onOpenSaleReturn: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SaleReturnScreen()),
+              );
+            },
+            onOpenPurchaseInvoice: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => const PurchaseInvoiceScreen(),
+                ),
+              );
+            },
             onSync: _manualSync,
             onCloseSession: _closeSession,
             onLogout: _onLogout,
-            onOpenPosReport: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const PosActivityScreen())),
-            onOpenCashReport: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CashActivityScreen())),
-            onOpenCustomerReport: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CustomerActivityScreen())),
-            onOpenProductCard: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProductCardScreen())),
-            onOpenStockBalance: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StockBalanceScreen())),
-            onOpenProductsManage: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StockBalanceScreen())),
-            onOpenAbout: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AboutScreen())),
-            onOpenExpired: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ExpiredProductsScreen())),
-            onOpenAlerts: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AlertsScreen())),
-            onOpenCategoriesTree: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CategoriesTreeScreen())),
-            onOpenProductImport: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ProductImportScreen())),
+            onOpenPosReport: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const PosActivityScreen()),
+            ),
+            onOpenCashReport: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const CashActivityScreen()),
+            ),
+            onOpenCustomerReport: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const CustomerActivityScreen()),
+            ),
+            onOpenProductCard: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ProductCardScreen()),
+            ),
+            onOpenStockBalance: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const StockBalanceScreen()),
+            ),
+            onOpenProductsManage: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const StockBalanceScreen()),
+            ),
+            onOpenAbout: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const AboutScreen())),
+            onOpenExpired: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ExpiredProductsScreen()),
+            ),
+            onOpenAlerts: () => Navigator.of(context)
+                .push(MaterialPageRoute(builder: (_) => const AlertsScreen())),
+            onOpenCategoriesTree: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const CategoriesTreeScreen()),
+            ),
+            onOpenProductImport: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ProductImportScreen()),
+            ),
             // [REMOVED v8.3.8.x] onOpenProductList — duplicate of onOpenProductsManage
-            onOpenCustomersManage: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CustomersManageScreen())),
+            onOpenCustomersManage: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const CustomersManageScreen()),
+            ),
+            onOpenSuppliersManage: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const SuppliersManageScreen()),
+            ),
             onOpenThemes: () => ThemePickerDialog.show(context),
             onOpenUsersManage: () {
               final allowed =
@@ -616,16 +829,19 @@ class _HomePageState extends State<HomePage> {
                   AuthService.instance.has('settings.users');
               if (!allowed) {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text(
-                    '\u063A\u064A\u0631 \u0645\u0635\u0631\u062D')),
+                  const SnackBar(
+                    content: Text(
+                      '\u063A\u064A\u0631 \u0645\u0635\u0631\u062D',
+                    ),
+                  ),
                 );
                 return;
               }
               Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const UsersScreen()),
-             );
-           },
+              );
+            },
           ),
           Container(height: 2, color: kBrandGold),
           Expanded(
@@ -658,36 +874,75 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-
   // ---------- 2) Sidebar (right) - v9.3 permission-filtered ----------
   bool _can(String slug) => AuthService.instance.has(slug);
 
   Widget _buildSidebar(ThemeData theme) {
-    final allItems = <_SbItem>[
-      _SbItem('\u0641\u0627\u062a\u0648\u0631\u0629 \u062c\u062f\u064a\u062f\u0629', Icons.add_shopping_cart, _openSaleScreen,
-          enabled: true, permission: 'sales.create'),
-      _SbItem('\u0645\u0631\u062a\u062c\u0639 \u0645\u0628\u064a\u0639\u0627\u062a', Icons.remove_shopping_cart,
-          () => _comingSoon('\u0627\u0644\u0645\u0631\u062a\u062c\u0639'), permission: 'sales.return'),
-      _SbItem('\u0642\u0628\u0636 \u0646\u0642\u062f\u064a\u0629', Icons.monetization_on,
-          () => _comingSoon('\u0627\u0644\u0642\u0628\u0636'), permission: 'sales.create'),
-      _SbItem('\u0635\u0631\u0641 \u0646\u0642\u062f\u064a\u0629', Icons.money_off,
-          () => _comingSoon('\u0627\u0644\u0635\u0631\u0641'), permission: 'accounting.entry'),
-      _SbItem('\u0625\u0634\u0639\u0627\u0631 \u0628\u0646\u0643\u064a', Icons.account_balance,
-          () => _comingSoon('\u0627\u0644\u0625\u0634\u0639\u0627\u0631'), permission: 'accounting.entry'),
-      _SbItem('\u0641\u0627\u062a\u0648\u0631\u0629 \u0645\u0634\u062a\u0631\u064a\u0627\u062a', Icons.shopping_bag,
-          () => _comingSoon('\u0627\u0644\u0645\u0634\u062a\u0631\u064a\u0627\u062a'), permission: 'products.edit'),
-      _SbItem('\u0645\u0631\u062f\u0648\u062f \u0645\u0634\u062a\u0631\u064a\u0627\u062a', Icons.assignment_return,
-          () => _comingSoon('\u0645\u0631\u062f\u0648\u062f \u0627\u0644\u0645\u0634\u062a\u0631\u064a\u0627\u062a'), permission: 'products.edit'),
-      _SbItem('\u062a\u0648\u0631\u064a\u062f \u0645\u062e\u0632\u0646\u064a', Icons.archive,
-          () => _comingSoon('\u0627\u0644\u062a\u0648\u0631\u064a\u062f'), permission: 'products.edit'),
-      _SbItem('\u0635\u0631\u0641 \u0645\u062e\u0632\u0646\u064a', Icons.unarchive,
-          () => _comingSoon('\u0627\u0644\u0635\u0631\u0641 \u0627\u0644\u0645\u062e\u0632\u0646\u064a'), permission: 'products.edit'),
+    final allItems = <SidebarItem>[
+      SidebarItem(
+        '\u0641\u0627\u062a\u0648\u0631\u0629 \u062c\u062f\u064a\u062f\u0629',
+        Icons.add_shopping_cart,
+        _openSaleScreen,
+        enabled: true,
+        permission: 'ops.sales_invoice.create',
+      ),
+      SidebarItem(
+        '\u0645\u0631\u062a\u062c\u0639 \u0645\u0628\u064a\u0639\u0627\u062a',
+        Icons.remove_shopping_cart,
+        () => _comingSoon('\u0627\u0644\u0645\u0631\u062a\u062c\u0639'),
+        permission: 'ops.sales_return.create',
+      ),
+      SidebarItem(
+        '\u0642\u0628\u0636 \u0646\u0642\u062f\u064a\u0629',
+        Icons.monetization_on,
+        () => _comingSoon('\u0627\u0644\u0642\u0628\u0636'),
+        permission: 'sales.create',
+      ),
+      SidebarItem(
+        '\u0635\u0631\u0641 \u0646\u0642\u062f\u064a\u0629',
+        Icons.money_off,
+        () => _comingSoon('\u0627\u0644\u0635\u0631\u0641'),
+        permission: 'accounting.entry',
+      ),
+      SidebarItem(
+        '\u0625\u0634\u0639\u0627\u0631 \u0628\u0646\u0643\u064a',
+        Icons.account_balance,
+        () => _comingSoon('\u0627\u0644\u0625\u0634\u0639\u0627\u0631'),
+        permission: 'accounting.entry',
+      ),
+      SidebarItem(
+        '\u0641\u0627\u062a\u0648\u0631\u0629 \u0645\u0634\u062a\u0631\u064a\u0627\u062a',
+        Icons.shopping_bag,
+        () => _comingSoon(
+          '\u0627\u0644\u0645\u0634\u062a\u0631\u064a\u0627\u062a',
+        ),
+        permission: 'products.edit',
+      ),
+      SidebarItem(
+        '\u0645\u0631\u062f\u0648\u062f \u0645\u0634\u062a\u0631\u064a\u0627\u062a',
+        Icons.assignment_return,
+        () => _comingSoon(
+          '\u0645\u0631\u062f\u0648\u062f \u0627\u0644\u0645\u0634\u062a\u0631\u064a\u0627\u062a',
+        ),
+        permission: 'products.edit',
+      ),
+      SidebarItem(
+        '\u062a\u0648\u0631\u064a\u062f \u0645\u062e\u0632\u0646\u064a',
+        Icons.archive,
+        () => _comingSoon('\u0627\u0644\u062a\u0648\u0631\u064a\u062f'),
+        permission: 'products.edit',
+      ),
+      SidebarItem(
+        '\u0635\u0631\u0641 \u0645\u062e\u0632\u0646\u064a',
+        Icons.unarchive,
+        () => _comingSoon(
+          '\u0627\u0644\u0635\u0631\u0641 \u0627\u0644\u0645\u062e\u0632\u0646\u064a',
+        ),
+        permission: 'products.edit',
+      ),
     ];
 
-    final visible = allItems.where((it) {
-      if (it.permission == null) return true;
-      return _can(it.permission!);
-    }).toList();
+    final visible = filterSidebarItems(allItems, _can);
 
     if (visible.isEmpty) return const SizedBox.shrink();
 
@@ -702,7 +957,7 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _sidebarItem(ThemeData theme, _SbItem it) {
+  Widget _sidebarItem(ThemeData theme, SidebarItem it) {
     final enabled = it.enabled;
     return InkWell(
       onTap: enabled ? it.onTap : null,
@@ -817,9 +1072,7 @@ class _HomePageState extends State<HomePage> {
                       theme,
                       'حالة الاتصال',
                       _syncError == null ? 'متصل' : 'أوفلاين',
-                      color: _syncError == null
-                          ? Colors.green
-                          : Colors.orange,
+                      color: _syncError == null ? Colors.green : Colors.orange,
                     ),
                   ],
                 ),
@@ -851,8 +1104,7 @@ class _HomePageState extends State<HomePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: TextStyle(fontSize: 12, color: theme.hintColor)),
+          Text(label, style: TextStyle(fontSize: 12, color: theme.hintColor)),
           const SizedBox(height: 6),
           Text(
             value,
@@ -903,7 +1155,9 @@ class _HomePageState extends State<HomePage> {
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 2),
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
                     decoration: BoxDecoration(
                       color: kBrandGreen.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(6),
@@ -921,8 +1175,7 @@ class _HomePageState extends State<HomePage> {
                   Expanded(child: Text(name)),
                   Text(
                     rate,
-                    style:
-                        TextStyle(color: theme.hintColor, fontSize: 12),
+                    style: TextStyle(color: theme.hintColor, fontSize: 12),
                   ),
                 ],
               ),
@@ -934,8 +1187,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   // توقيت اليمن (UTC+3) — مستقل عن توقيت الجهاز
-  DateTime _yemenNow() =>
-      DateTime.now().toUtc().add(const Duration(hours: 3));
+  DateTime _yemenNow() => DateTime.now().toUtc().add(const Duration(hours: 3));
 
   // ---------- 4) Status Bar ----------
   Widget _buildStatusBar(ThemeData theme) {
@@ -949,18 +1201,22 @@ class _HomePageState extends State<HomePage> {
         children: [
           Icon(Icons.person, size: 16, color: theme.colorScheme.primary),
           const SizedBox(width: 4),
-          Text(_cashierName ?? '—',
-              style: const TextStyle(fontSize: 12)),
+          Text(_cashierName ?? '—', style: const TextStyle(fontSize: 12)),
           const SizedBox(width: 16),
           Icon(Icons.store, size: 16, color: theme.colorScheme.primary),
           const SizedBox(width: 4),
           const Text(kBranchName, style: TextStyle(fontSize: 12)),
           const SizedBox(width: 16),
-          Icon(Icons.circle,
-              size: 10, color: offline ? Colors.orange : Colors.green),
+          Icon(
+            Icons.circle,
+            size: 10,
+            color: offline ? Colors.orange : Colors.green,
+          ),
           const SizedBox(width: 4),
-          Text(offline ? 'أوفلاين' : 'متصل',
-              style: const TextStyle(fontSize: 12)),
+          Text(
+            offline ? 'أوفلاين' : 'متصل',
+            style: const TextStyle(fontSize: 12),
+          ),
           const Spacer(),
           Text(now, style: const TextStyle(fontSize: 12)),
           const SizedBox(width: 16),
@@ -992,23 +1248,10 @@ class _HomePageState extends State<HomePage> {
         child: Image.asset(
           'assets/logo_color.png',
           fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => Icon(
-            Icons.storefront,
-            size: size * 0.5,
-            color: kBrandGreen,
-          ),
+          errorBuilder: (_, _, _) =>
+              Icon(Icons.storefront, size: size * 0.5, color: kBrandGreen),
         ),
       ),
     );
   }
-}
-
-class _SbItem {
-  final String label;
-  final IconData icon;
-  final VoidCallback onTap;
-  final bool enabled;
-  final String? permission;
-  _SbItem(this.label, this.icon, this.onTap,
-      {this.enabled = false, this.permission});
 }
