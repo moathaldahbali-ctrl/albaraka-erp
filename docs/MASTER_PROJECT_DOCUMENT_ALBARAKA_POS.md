@@ -1,4 +1,4 @@
-# 📘 الوثيقة المرجعية الرئيسية — نظام البقالة البركة (POS/ERP)
+﻿# 📘 الوثيقة المرجعية الرئيسية — نظام البقالة البركة (POS/ERP)
 **Master Project Document (SSoT) — النسخة المحدثة والشاملة لكافة القوائم والعمليات**
 
 | البند | القيمة |
@@ -629,3 +629,68 @@
 3. **لا `git clean -fd`** على شجرة العمل — يُفقد ملفات untracked حقيقية (v9.0.1/v9.0.2).
 4. **لا تشغيل التطبيق على قاعدة المحل** لاختبار الترحيل — استخدم `Directory.systemTemp` فقط.
 5. **لا إعادة أي فحص ناجح** دون سبب تقني جديد.
+
+## القسم K — إغلاق جلسة 2026-10-27/28 (توثيق المسارات الثلاثة)
+
+**تاريخ الإغلاق:** 2026-10-28
+**الفرع:** main
+**HEAD قبل الجلسة:** 08d1fbb9
+**HEAD بعد الجلسة:** d3427493 (هذا القسم يُضاف كالتزام توثيقي فوقه — راجع git log)
+
+### K.1 ملخص الجلسة
+- جلسة تنفيذية متعددة المسارات.
+- 5 commits وظيفية + commit توثيقي واحد (هذا).
+- all committed locally, not pushed to origin.
+
+### K.2 الالتزامات الوظيفية
+
+#### c5d52f4 — Path 1: وحدة الموردين (v9.0.2)
+- 4 ملفات (2 lib + 2 test)، +1,741 / −0
+- اختبارات: 12 شاشة + 6 مستودع
+- I.6 (مسار القائمة): مغلق بالفحص الساكن + 12 اختبارًا معزولًا
+
+#### caf8451 — Path 2: وحدة المرتجعات (v9.0.1)
+- 5 ملفات (3 lib + 2 test)، +2,149 / −0
+- اختبارات: 6 مستودع + 1 شاشة
+- إصلاح teardown timeout: db.query داخل FakeAsync → runAsync
+
+#### 76720de — 3-C: تجهيز integration_test
+- 3 ملفات (pubspec.yaml + pubspec.lock + analysis_options.yaml)، +35 / −2
+- تفعيل integration_test، إزالة BOM من pubspec.yaml، backups/** في exclude
+
+#### e3e4aa3 — 3-A: حرّاس الجلسة + VerifySale
+- 6 ملفات إنتاج + 3 اختبارات، +1,538 / −50
+- sessionVersion + VerifySale + حماية P03B/P04
+
+#### 4555dee — 3-B: ربط UI/Routing
+- 2 ملفات M + 1 جديد، +814 / −526
+- ERP routing callback + supplier entry + sidebar_item
+
+### K.3 الالتزام التوثيقي (هذا الكوميت)
+- ملف واحد: docs/MASTER_PROJECT_DOCUMENT_ALBARAKA_POS.md
+- يوثق لقطة 2026-10-26 (كانت جاهزة) + القسم K (هذا)
+
+### K.4 حالة الشجرة بعد الجلسة
+- ahead 37 عن origin/main
+- المتبقي:
+  - ?? albaraka_pos/integration_test/t32_select_permissions_test.dart
+  - ?? albaraka_pos/lib/migrations/
+  - ?? albaraka_pos/scripts/
+  - ?? albaraka_pos/test/menu/
+
+### K.5 ما لم يُنجَز
+- النقل إلى المشروع الأصلي D:\albaraka\albaraka_pos
+- اختبار t32 يدويًا بحساب حقيقي
+- VerifySale دورة ACK كاملة على Hasura
+- أثر المخزون/المحاسبة في فاتورة ERP
+- مزامنة ERP السحابية
+
+### K.6 ملاحظات تشغيلية مكتسبة
+1. `docs/` في `.gitignore`، لكن الملف متتبَّع — يتطلب `git add -f` دائمًا.
+2. PowerShell 5.1: `2>nul` قد يُخفي رسائل الأخطاء الحقيقية.
+3. `-notmatch` على مصفوفة يُعيد مصفوفة، استخدم `.IndexOf` على string.
+4. FakeAsync + sqflite_common_ffi يتطلب `runAsync` دائمًا.
+
+### K.7 نقطة الاستئناف للجلسة القادمة
+- HEAD: d3427493 (هذا القسم يُضاف كالتزام توثيقي فوقه — راجع git log)
+- المتبقي: النقل + t32 + Hasura E2E
