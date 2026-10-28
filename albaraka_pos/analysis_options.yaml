@@ -17,6 +17,7 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+    - backups/**
 
   errors:
     # تخفيف التحذيرات غير الحرجة في كود الإنتاج
@@ -29,4 +30,3 @@ linter:
     # تعطيل قواعد غير مهمة لهذا المشروع
     avoid_print: false
     prefer_interpolation_to_compose_strings: false
-
