@@ -8,6 +8,7 @@ import 'bootstrap/migrations_bootstrapper.dart';
 import 'bootstrap/permissions_bootstrapper.dart';
 import 'bootstrap/health_check_bootstrapper.dart';
 import 'bootstrap/sync_bootstrapper.dart';
+import '../services/auth_service.dart';
 
 /// v9.4.6: المُشغّل الرئيسي عند إقلاع التطبيق
 /// يشبه systemd/init على Linux — Self-Healing Bootstrap
@@ -66,13 +67,28 @@ class AppInitializer {
 
       // ── 4) Health check ──
       debugPrint('[AppInitializer] 4/5 Health check (Hasura)...');
-      final healthBoot = HealthCheckBootstrapper(client: client, db: db);
-      final health = await healthBoot.run();
+      final initSessionV0 = AuthService.instance.sessionVersion.value;
+      final HealthStatus health;
+      if (AuthService.instance.hasActiveSession &&
+          AuthService.instance.sessionVersion.value == initSessionV0) {
+        final healthBoot = HealthCheckBootstrapper(client: client, db: db);
+        health = await healthBoot.run();
+      } else {
+        health = HealthStatus.offline('no-session');
+        debugPrint('[AppInitializer] Skipped health check (no session)');
+      }
 
       // ── 5) Sync (اختياري) ──
       debugPrint('[AppInitializer] 5/5 Sync pending...');
-      final syncBoot = SyncBootstrapper(client: client, db: db);
-      final syncSummary = await syncBoot.run(enabled: enableSync && health.isOnline);
+      final SyncSummary syncSummary;
+      if (AuthService.instance.hasActiveSession &&
+          AuthService.instance.sessionVersion.value == initSessionV0) {
+        final syncBoot = SyncBootstrapper(client: client, db: db);
+        syncSummary = await syncBoot.run(enabled: enableSync && health.isOnline);
+      } else {
+        syncSummary = const SyncSummary(synced: 0, failed: 0);
+        debugPrint('[AppInitializer] Skipped sync (no session)');
+      }
 
       // ── 6) حفظ وقت آخر Bootstrap ──
       await db.insert(

@@ -2,8 +2,14 @@ import 'package:flutter/foundation.dart';
 import 'package:graphql_flutter/graphql_flutter.dart';
 import '../db/local_db.dart';
 
+import '../services/auth_service.dart';
 /// مزامنة صلاحيات المستخدمين الفردية (Standalone Function)
 Future<int> syncUserPermissionsOverride(GraphQLClient client) async {
+  final myV0 = AuthService.instance.sessionVersion.value;
+  if (!AuthService.instance.hasActiveSession) {
+    debugPrint("[PermissionsSync] Skipped (no session)");
+    return 0;
+  }
   final db = await LocalDatabase.instance.database;
 
   final pending = await db.query(
@@ -20,7 +26,17 @@ Future<int> syncUserPermissionsOverride(GraphQLClient client) async {
   int syncedCount = 0;
 
   for (final row in pending) {
+    if (AuthService.instance.sessionVersion.value != myV0 ||
+        !AuthService.instance.hasActiveSession) {
+      debugPrint("[PermissionsSync] Session changed, aborting");
+      break;
+    }
     try {
+      if (AuthService.instance.sessionVersion.value != myV0 ||
+          !AuthService.instance.hasActiveSession) {
+        debugPrint("[PermissionsSync] Session changed before mutate");
+        break;
+      }
       final result = await client.mutate(
         MutationOptions(
           document: gql(r"""
@@ -48,6 +64,11 @@ Future<int> syncUserPermissionsOverride(GraphQLClient client) async {
       );
 
       // CRITICAL: Check for errors in GraphQL response
+      if (AuthService.instance.sessionVersion.value != myV0 ||
+          !AuthService.instance.hasActiveSession) {
+        debugPrint("[PermissionsSync] Session changed after mutate");
+        break;
+      }
       if (result.hasException) {
         final error = result.exception.toString();
         debugPrint('GraphQL error on ${row['permission_key']}: $error');

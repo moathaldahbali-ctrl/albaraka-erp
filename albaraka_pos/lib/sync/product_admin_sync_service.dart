@@ -7,6 +7,7 @@ import 'package:graphql_flutter/graphql_flutter.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../db/local_db.dart';
+import '../services/auth_service.dart';
 
 /// نتيجة المزامنة
 class ProductAdminSyncResult {
@@ -38,9 +39,15 @@ class ProductAdminSyncService {
   ''';
 
   /// المزامنة الرئيسية
-  static Future<ProductAdminSyncResult> syncPendingProducts(
-    GraphQLClient client,
-  ) async {
+  static Future<ProductAdminSyncResult> syncPendingProducts(GraphQLClient client, {int? v0}) async {
+    final myV0 = v0 ?? AuthService.instance.sessionVersion.value;
+    if (!AuthService.instance.hasActiveSession) {
+      return const ProductAdminSyncResult(
+        success: false,
+        synced: 0,
+        failed: 0,
+      );
+    }
     final db = await LocalDatabase.instance.database;
 
     final pending = await db.query(
@@ -61,8 +68,13 @@ class ProductAdminSyncService {
     int failed = 0;
 
     for (final p in pending) {
+      if (AuthService.instance.sessionVersion.value != myV0 ||
+          !AuthService.instance.hasActiveSession) {
+        debugPrint("[ProductAdminSync] Session changed, aborting");
+        break;
+      }
       try {
-        final ok = await _syncOne(client, db, p);
+        final ok = await _syncOne(client, db, p, myV0);
         if (ok) {
           synced++;
         } else {
@@ -82,11 +94,7 @@ class ProductAdminSyncService {
   }
 
   /// مزامنة منتج واحد
-  static Future<bool> _syncOne(
-    GraphQLClient client,
-    Database db,
-    Map<String, dynamic> product,
-  ) async {
+  static Future<bool> _syncOne(GraphQLClient client, Database db, Map<String, dynamic> product, int v0) async {
     final id = product['id'] as String?;
     if (id == null || id.isEmpty) return false;
 
@@ -96,6 +104,10 @@ class ProductAdminSyncService {
       'price': (product['sale_price'] as num?)?.toDouble() ?? 0.0,
     };
 
+    if (AuthService.instance.sessionVersion.value != v0 ||
+        !AuthService.instance.hasActiveSession) {
+      return false;
+    }
     final result = await client.mutate(
       MutationOptions(
         document: gql(_mutation),
@@ -103,6 +115,10 @@ class ProductAdminSyncService {
       ),
     );
 
+    if (AuthService.instance.sessionVersion.value != v0 ||
+        !AuthService.instance.hasActiveSession) {
+      return false;
+    }
     if (result.hasException) {
       final msg = result.exception.toString();
       // uniqeness/duplicate → المنتج موجود مسبقاً → نعتبره ناجحاً

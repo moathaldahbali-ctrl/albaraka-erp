@@ -24,6 +24,28 @@ class AuthService {
   String? _username;
   String? _roleName;
 
+  final ValueNotifier<int> sessionVersion = ValueNotifier<int>(0);
+
+  bool get hasActiveSession {
+    final s = _currentSession;
+    if (s == null) return false;
+    try {
+      final parts = s.accessToken.split('.');
+      if (parts.length != 3) return false;
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+      final exp = payload['exp'];
+      if (exp is! int) return false;
+      final expiry = DateTime.fromMillisecondsSinceEpoch(exp * 1000);
+      return DateTime.now().isBefore(
+        expiry.subtract(const Duration(seconds: 30)),
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
   Set<String> get permissions => Set.unmodifiable(_permissions);
   String? get username => _username;
   String? get roleName => _roleName;
@@ -64,11 +86,13 @@ class AuthService {
 
     _username = user['id'];
     _roleName = role;
+    sessionVersion.value++;
   }
 
   Future<void> logout() async {
     _currentSession = null;
     clear();
+    sessionVersion.value++;
   }
 
   Map<String, dynamic> _decodeJwt(String token) {
@@ -80,6 +104,7 @@ class AuthService {
   }
 
   Future<void> loadForCurrentUser(GraphQLClient client) async {
+    final v0 = sessionVersion.value;
     final userId = _currentSession?.userId ?? await LocalDatabase.instance.getCurrentUserId();
     if (userId == null || userId.isEmpty) {
       debugPrint('[Auth] No current user id');
@@ -89,7 +114,7 @@ class AuthService {
     _username = userId;
 
     try {
-      final ok = await _loadFromHasura(client, userId);
+      final ok = await _loadFromHasura(client, userId, v0: v0);
       if (ok) {
         await _saveCache(userId);
         _applyRoleFilters();
@@ -100,12 +125,13 @@ class AuthService {
       debugPrint('[Auth] Hasura load failed: $e');
     }
 
-    final ok = await _loadCache(userId);
+    if (sessionVersion.value != v0) return;
+    final ok = await _loadCache(userId, v0: v0);
     _applyRoleFilters();
     if (!ok) debugPrint('[Auth] No cache for $userId');
   }
 
-  Future<bool> _loadFromHasura(GraphQLClient client, String userId) async {
+  Future<bool> _loadFromHasura(GraphQLClient client, String userId, {int? v0}) async {
     final roleId = _currentSession?.role ?? _roleName;
     if (roleId == null || roleId.isEmpty) return false;
 
@@ -123,17 +149,58 @@ class AuthService {
       }
     ''');
 
+    if (!hasActiveSession) {
+  debugPrint('[Auth-Hasura] aborted: hasActiveSession=false');
+  return false;
+}
+    if (v0 != null && sessionVersion.value != v0) return false;
     final res = await client.query(QueryOptions(
       document: q,
       variables: {'roleId': roleId, 'userId': userId},
       fetchPolicy: FetchPolicy.networkOnly,
     ));
 
-    if (res.hasException) return false;
+    if (res.hasException) {
+  final ex = res.exception;
+  final gqlErrors = ex?.graphqlErrors ?? const [];
+
+  final rawMessage = gqlErrors
+      .take(2)
+      .map((error) => error.message)
+      .join(' | ');
+
+  final safeMessage = rawMessage.replaceAll(
+    RegExp(
+      r'(authorization|access[_ -]?token|refresh[_ -]?token|secret)\s*[:=]\s*\S+',
+      caseSensitive: false,
+    ),
+    r'$1=[REDACTED]',
+  );
+
+  final summary = safeMessage.length > 160
+      ? '${safeMessage.substring(0, 160)}…'
+      : safeMessage;
+
+  debugPrint(
+    '[Auth-Hasura] GraphQL failure '
+    'type=${ex?.runtimeType}, '
+    'graphqlErrors=${gqlErrors.length}, '
+    'linkException=${ex?.linkException?.runtimeType}, '
+    'message=$summary',
+  );
+
+  return false;
+}
 
     final roles = res.data?['roles'] as List<dynamic>?;
-    if (roles == null || roles.isEmpty) return false;
+    if (roles == null || roles.isEmpty) {
+  debugPrint(
+    '[Auth-Hasura] roles empty or missing for roleId=$roleId',
+  );
+  return false;
+}
 
+    if (v0 != null && sessionVersion.value != v0) return false;
     _permissions.clear();
     _roleName = roleId;
 
@@ -173,7 +240,7 @@ class AuthService {
     );
   }
 
-  Future<bool> _loadCache(String userId) async {
+  Future<bool> _loadCache(String userId, {int? v0}) async {
     try {
       final db = await LocalDatabase.instance.database;
       final rows = await db.query('drafts_local',
@@ -182,6 +249,7 @@ class AuthService {
       final raw = rows.first['value'] as String? ?? '';
       final parts = raw.split('|');
       if (parts.length < 2) return false;
+      if (v0 != null && sessionVersion.value != v0) return false;
       _roleName = parts[0].isEmpty ? null : parts[0];
       _permissions
         ..clear()

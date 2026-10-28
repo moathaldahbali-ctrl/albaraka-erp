@@ -4,6 +4,9 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../db/local_db.dart';
 import 'sync_manager.dart';
 
+import '../services/auth_service.dart';
+
+class _SessionChangedDuringSync implements Exception {}
 /// v8.3.7c — مزامنة وحدات الصنف والباركود مع Hasura
 ///
 /// القيود:
@@ -18,7 +21,14 @@ class ProductUnitsSyncService {
   // الوحدات (product_units)
   // ═══════════════════════════════════════════════════════════════
 
-  Future<SyncResult> syncPendingUnits(GraphQLClient client) async {
+  Future<SyncResult> syncPendingUnits(GraphQLClient client, {int? v0}) async {
+    final myV0 = v0 ?? AuthService.instance.sessionVersion.value;
+    if (!AuthService.instance.hasActiveSession) {
+      return SyncResult(synced: 0, failed: 0, total: 0);
+    }
+    if (v0 != null && v0 != AuthService.instance.sessionVersion.value) {
+      return SyncResult(synced: 0, failed: 0, total: 0);
+    }
     final db = await LocalDatabase.instance.database;
     final pending = await db.query(
       'product_units_local',
@@ -31,9 +41,16 @@ class ProductUnitsSyncService {
     int failed = 0;
 
     for (final unit in pending) {
+      if (AuthService.instance.sessionVersion.value != myV0 ||
+          !AuthService.instance.hasActiveSession) {
+        debugPrint("[UnitsSync] Session changed, aborting units");
+        break;
+      }
       try {
-        await _syncOneUnit(db, client, unit);
+        await _syncOneUnit(db, client, unit, myV0);
         synced++;
+      } on _SessionChangedDuringSync {
+        break;
       } catch (e) {
         failed++;
         debugPrint('Unit sync failed for ${unit['id']}: $e');
@@ -46,7 +63,7 @@ class ProductUnitsSyncService {
   Future<void> _syncOneUnit(
     Database db,
     GraphQLClient client,
-    Map<String, dynamic> unit,
+    Map<String, dynamic> unit, int v0,
   ) async {
     final id = unit['id'] as String;
 
@@ -72,10 +89,18 @@ class ProductUnitsSyncService {
       },
     };
 
+    if (AuthService.instance.sessionVersion.value != v0 ||
+        !AuthService.instance.hasActiveSession) {
+      throw _SessionChangedDuringSync();
+    }
     final result = await client.mutate(
       MutationOptions(document: mutation, variables: variables),
     );
 
+    if (AuthService.instance.sessionVersion.value != v0 ||
+        !AuthService.instance.hasActiveSession) {
+      throw _SessionChangedDuringSync();
+    }
     if (result.hasException) {
       final msg = result.exception.toString();
       if (msg.contains('Uniqueness violation') ||
@@ -102,7 +127,14 @@ class ProductUnitsSyncService {
   // الباركود (product_barcodes)
   // ═══════════════════════════════════════════════════════════════
 
-  Future<SyncResult> syncPendingBarcodes(GraphQLClient client) async {
+  Future<SyncResult> syncPendingBarcodes(GraphQLClient client, {int? v0}) async {
+    final myV0 = v0 ?? AuthService.instance.sessionVersion.value;
+    if (!AuthService.instance.hasActiveSession) {
+      return SyncResult(synced: 0, failed: 0, total: 0);
+    }
+    if (v0 != null && v0 != AuthService.instance.sessionVersion.value) {
+      return SyncResult(synced: 0, failed: 0, total: 0);
+    }
     final db = await LocalDatabase.instance.database;
     final pending = await db.query(
       'product_barcodes_local',
@@ -115,9 +147,16 @@ class ProductUnitsSyncService {
     int failed = 0;
 
     for (final bc in pending) {
+      if (AuthService.instance.sessionVersion.value != myV0 ||
+          !AuthService.instance.hasActiveSession) {
+        debugPrint("[UnitsSync] Session changed, aborting barcodes");
+        break;
+      }
       try {
-        await _syncOneBarcode(db, client, bc);
+        await _syncOneBarcode(db, client, bc, myV0);
         synced++;
+      } on _SessionChangedDuringSync {
+        break;
       } catch (e) {
         failed++;
         debugPrint('Barcode sync failed for ${bc['id']}: $e');
@@ -130,7 +169,7 @@ class ProductUnitsSyncService {
   Future<void> _syncOneBarcode(
     Database db,
     GraphQLClient client,
-    Map<String, dynamic> bc,
+    Map<String, dynamic> bc, int v0,
   ) async {
     final id = bc['id'] as String;
     final unitId = bc['product_unit_id'] as String?;
@@ -156,10 +195,18 @@ class ProductUnitsSyncService {
       },
     };
 
+    if (AuthService.instance.sessionVersion.value != v0 ||
+        !AuthService.instance.hasActiveSession) {
+      throw _SessionChangedDuringSync();
+    }
     final result = await client.mutate(
       MutationOptions(document: mutation, variables: variables),
     );
 
+    if (AuthService.instance.sessionVersion.value != v0 ||
+        !AuthService.instance.hasActiveSession) {
+      throw _SessionChangedDuringSync();
+    }
     if (result.hasException) {
       final msg = result.exception.toString();
       if (msg.contains('Uniqueness violation') ||
@@ -187,12 +234,16 @@ class ProductUnitsSyncService {
   // ═══════════════════════════════════════════════════════════════
 
   /// يُزامن الوحدات ثم الباركود بالترتيب الصحيح (FK)
-  Future<SyncResult> syncAll(GraphQLClient client) async {
+  Future<SyncResult> syncAll(GraphQLClient client, {int? v0}) async {
+    final myV0 = v0 ?? AuthService.instance.sessionVersion.value;
+    if (!AuthService.instance.hasActiveSession) {
+      return SyncResult(synced: 0, failed: 0, total: 0);
+    }
     int synced = 0;
     int failed = 0;
 
     try {
-      final unitsResult = await syncPendingUnits(client);
+      final unitsResult = await syncPendingUnits(client, v0: myV0);
       synced += unitsResult.synced;
       failed += unitsResult.failed;
       debugPrint(
@@ -200,7 +251,7 @@ class ProductUnitsSyncService {
         'failed=${unitsResult.failed}, total=${unitsResult.total}',
       );
 
-      final barcodesResult = await syncPendingBarcodes(client);
+      final barcodesResult = await syncPendingBarcodes(client, v0: myV0);
       synced += barcodesResult.synced;
       failed += barcodesResult.failed;
       debugPrint(
