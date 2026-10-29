@@ -1494,6 +1494,9 @@ class LocalDatabase {
     );
   }
 
+  /// Returns an ID that the caller can retain across retries of one invoice.
+  String createClientTransactionId() => _newId('tx');
+
   String _newId(String prefix) => _uuid.v4();
 
   Future<String?> _getCurrentUserId() async {
@@ -1536,14 +1539,34 @@ class LocalDatabase {
     String? customerId,
     double? paidAmount,
     double? changeAmount,
+    String? clientTransactionId,
     String? cashierId,
   }) async {
     if (items.isEmpty) throw Exception('الفاتورة فارغة');
     final db = await database;
+    final clientTxId = clientTransactionId ?? createClientTransactionId();
+
+    // Idempotency fast path: a retry with the same logical transaction ID
+    // returns the already committed invoice before requiring an open session.
+    final prior = await db.query(
+      'sales_local',
+      columns: ['id', 'invoice_number', 'total'],
+      where: 'client_transaction_id = ?',
+      whereArgs: [clientTxId],
+      limit: 1,
+    );
+    if (prior.isNotEmpty) {
+      final row = prior.first;
+      return {
+        'id': row['id'],
+        'invoice_number': row['invoice_number'],
+        'total': row['total'],
+      };
+    }
+
     final now = DateTime.now();
     final invoiceNumber = await _generateInvoiceNumber();
     final saleId = _newId('sale');
-    final clientTxId = _newId('tx');
     final effectiveCashierId = cashierId ?? await _getCurrentUserId();
     final activeSession = await getActiveSession();
     if (activeSession == null) {
@@ -1553,7 +1576,26 @@ class LocalDatabase {
     }
     final activeSessionId = activeSession['id'] as String;
 
+    Map<String, dynamic>? existingInsideTransaction;
     await db.transaction((txn) async {
+      // Recheck at the write boundary to avoid duplicating an already committed ID.
+      final duplicate = await txn.query(
+        'sales_local',
+        columns: ['id', 'invoice_number', 'total'],
+        where: 'client_transaction_id = ?',
+        whereArgs: [clientTxId],
+        limit: 1,
+      );
+      if (duplicate.isNotEmpty) {
+        final row = duplicate.first;
+        existingInsideTransaction = {
+          'id': row['id'],
+          'invoice_number': row['invoice_number'],
+          'total': row['total'],
+        };
+        return;
+      }
+
       await txn.insert('sales_local', {
         'id': saleId,
         'invoice_number': invoiceNumber,
@@ -1589,6 +1631,9 @@ class LocalDatabase {
       }
     });
 
+    if (existingInsideTransaction != null) {
+      return existingInsideTransaction!;
+    }
     return {'id': saleId, 'invoice_number': invoiceNumber, 'total': total};
   }
 

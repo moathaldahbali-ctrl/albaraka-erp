@@ -91,8 +91,8 @@ class SaleReturnRepository {
     if (ref.isEmpty) return null;
     final rows = await db.query(
       'sales_local',
-      where: 'invoice_number = ? OR id = ?',
-      whereArgs: [ref, ref],
+      where: "(invoice_number = ? OR id = ?) AND COALESCE(status, '') <> ?",
+      whereArgs: [ref, ref, 'erp_local_only'],
       limit: 1,
     );
     return rows.isEmpty ? null : rows.first;
@@ -178,6 +178,11 @@ class SaleReturnRepository {
         throw StateError('فاتورة البيع الأصلية غير موجودة محلياً.');
       }
       final sale = saleRows.first;
+      if (sale['status']?.toString() == 'erp_local_only') {
+        throw StateError(
+          'لا يمكن إنشاء مرتجع POS لفاتورة المدير العام غير المرحلة.',
+        );
+      }
 
       final returnable = await _loadReturnableLinesTx(
         txn,
