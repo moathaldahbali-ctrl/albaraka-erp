@@ -694,3 +694,216 @@
 ### K.7 نقطة الاستئناف للجلسة القادمة
 - HEAD: d3427493 (هذا القسم يُضاف كالتزام توثيقي فوقه — راجع git log)
 - المتبقي: النقل + t32 + Hasura E2E
+
+---
+
+## القسم S — سلسلة S (S.1 → S.5.3) وإغلاق الفجوات F1–F5 (2026-10-29 / 2026-10-31)
+
+> **تحديث حاكم:** هذا القسم يُغلق الفجوة F4 (لا قسم S في SSoT)، ويستبدل بند F5 (RESUME ملف منفصل) بجعل `S.7` نقطة الاستئناف الرسمية الوحيدة — لا ملفات RESUME خارجية بعد الآن.
+
+### S.0 ملخص الجلسة
+
+| البند | القيمة |
+|---|---|
+| **الفترة** | 2026-10-29 (S.1–S.4) و 2026-10-31 (S.5.1–S.5.3) |
+| **HEAD قبل الجلسة** | `068a383` (T3.2) |
+| **HEAD عند كتابة هذا القسم** | `dde65be` (F1: orphan removal) |
+| **هذا الالتزام** | توثيقي فوق `dde65be` |
+| **الفرع** | `main` |
+| **ahead بعد هذا الالتزام** | **45** عن `origin/main` (كان 43 عند بدء S.5) |
+| **الالتزامات الوظيفية في السلسلة** | 5 (`adef7ef`, `6da32a3`, `6707fca`, `4dcfa7e`, `dde65be`) |
+| **push / merge / tag** | لم يُنفَّذ |
+| **حالة الشجرة عند إغلاق S.5.2** | صفر M، صفر staged، **صفر untracked** |
+| **فحوصات مستقرة** | `flutter analyze --no-pub` exit=0، الاختبارات المرتبطة exit=0 (تفاصيل في S.N) |
+
+### S.1 idempotent `createSale` + ERP-local return guard — `adef7ef`
+
+**الهدف:** منع ازدواجية فاتورة المبيعات عند إعادة تشغيل نفس `client_transaction_id`، وحماية POS من إنشاء مرتجع على فاتورة ERP محلية.
+
+**الملفات (3 ملفات، +180 / −3 وفق `git show --stat`):**
+
+| الملف | التغيير |
+|---|---|
+| `lib/db/local_db.dart` | دالة `createClientTransactionId()`، معامل `clientTransactionId` على `createSale`، fast-path للإيمبوتنسي، ومراجعة داخل المعاملة عند حدّ الكتابة. **(مجمّد منذ S.1)** |
+| `lib/services/sale_return_repository.dart` | استبعاد `erp_local_only` من بحث الفاتورة الأصلية، ورفض إنشاء مرتجع POS على تلك الفواتير. **(مجمّد منذ S.1)** |
+| `test/sales_invoice_idempotency_test.dart` | جديد (127 سطراً) — إعادة تشغيل نفس `client_transaction_id` لا تُنشئ رأساً أو سطوراً مكررة؛ فشل إدخال سطر يُرجع الرأس. |
+
+**الأدلة:**
+- `flutter analyze --no-pub`: `No issues found!` (exit 0).
+- `flutter test test/sales_invoice_idempotency_test.dart`: 2/2 passed (exit 0).
+
+**حدود صريحة:** لم يُلمس Hasura/Nhost، `.env`، الثيمات، أو رقعة خصم المخزون. لم تُدرَج ملفات S.2.
+
+> **ملاحظة توثيقية:** رسالة الكوميت تذكر "2 files / +53 / −3" بينما `git show --stat` الفعلي يقول **3 files / +180 / −3**. الأرقام الفعلية هي المرجع (راجع S.8).
+
+### S.2 مستودع وشاشة فاتورة المبيعات ERP (محلي فقط) — `6da32a3`
+
+**الهدف:** حفظ فواتير ERP محلياً بحالة `erp_local_only` دون أي أثر على POS، مع ذرّية معاملات وإيمبوتنسي.
+
+**الملفات (4 ملفات، +2,943):**
+
+| الملف | التغيير |
+|---|---|
+| `lib/services/sales_invoice_repository.dart` | جديد (624 سطراً) — كتابة محلية بحالة `erp_local_only`، ترقيم `GM-YYYYMMDD-XXXX`، تحقق عميل للدائن/الشيك، كاش المخزن، حارس رصيد المخزون، حساب بالعملة الأساسية (خصومات، مصروفات، خصم الفاتورة، سعر الصرف)، ذرّية معاملات، وإيمبوتنسي عبر `client_transaction_id`. **(مجمّد منذ S.2)** |
+| `lib/screens/operations/erp_sales_invoice_screen.dart` | جديد (1,389 سطراً) — شاشة سطح مكتب تستهلك المستودع؛ لا SQL مباشر. **(مجمّد منذ S.2)** |
+| `test/sales_invoice_repository_test.dart` | جديد (840 سطراً، 24 اختبار): إيمبوتنسي، تراجع عند فشل كتابة سطر، حراس المخزون، تحويل العملة، حساب الخصومات، الترقيم المتسلسل، حفظ الميتاداتا. |
+| `test/sale_return_erp_isolation_test.dart` | جديد (90 سطراً، اختباران): باحث POS يستبعد `erp_local_only`؛ رفض المرتجع على تلك الفواتير قبل أي أثر. |
+
+**الأدلة:**
+- `flutter analyze --no-pub`: exit 0.
+- `flutter test` على 4 ملفات: 26/26 passed (exit 0).
+- `git diff --name-only`: فارغ (صفر تعديلات متتبعة خارج نطاق الالتزام).
+
+**المؤجل إلى S.3:** `idle_sale` / `pos_activity` / `stock_movement`، و4 شاشات تقارير + `product_card_screen`، وwiring في `main.dart` / `main_menu_bar.dart`.
+
+### S.3 حراس ERP-local-only في التقارير وبطاقة الصنف + ربط القائمة — `6707fca`
+
+**الهدف:** منع تسرّب فواتير `erp_local_only` إلى واجهات POS/التقارير، وتمكين الوصول إلى شاشة ERP من القائمة الرئيسية.
+
+**الملفات (10 ملفات، +328 / −7):**
+
+| الملف | التغيير التقريبي |
+|---|---|
+| `lib/main.dart` | +34 — wiring للوصول إلى ERP. |
+| `lib/screens/reports/alerts_screen.dart` | +6/± — حارس SQL. |
+| `lib/screens/reports/expired_products_screen.dart` | +2/± — حارس SQL. |
+| `lib/screens/reports/pos_activity_screen.dart` | +2/± — حارس SQL. |
+| `lib/screens/reports/stock_balance_screen.dart` | +1 — حارس SQL. |
+| `lib/screens/settings/product_card_screen.dart` | +2/± — حارس SQL. |
+| `lib/widgets/main_menu_bar.dart` | +4/± — عنصر قائمة ERP. |
+| `test/idle_sale_erp_semantics_test.dart` | جديد (135 سطراً). |
+| `test/pos_activity_erp_isolation_test.dart` | جديد (18 سطراً). |
+| `test/stock_movement_erp_isolation_test.dart` | جديد (131 سطراً). |
+
+**الأدلة:** 3 مجموعات اختبار semantic (6 اختبارات ناجحة) + `flutter analyze` exit 0.
+
+> **ملاحظة لاحقة:** التقارير الخمسة وشاشات S.3 واختباراتها صارت **مجمّدة** منذ إغلاق S.3، بصمات SHA مسجلة في `S.7`.
+
+### S.4 تتبع ملفات T3.2 — `4dcfa7e` (إغلاق جزئي، تصحيح لاحق في F1)
+
+**ما نُفذ بشكل سليم:**
+- `test/menu/sidebar_filter_test.dart` (جديد، 73 سطراً) — اختبار فلترة القائمة الجانبية، متتبَّع ومستقر.
+
+**ما نُفذ بشكل خاطئ (واكتُشف في S.5.1):**
+- `lib/migrations/sale_return_migration.dart` — ملف **يتيم**: متتبَّع لكن لا يستورده أي مكان؛ نسخة مختلفة (3,473 بايت) من الأصل القانوني في `lib/db/migrations/` (3,357 بايت).
+- الاستيراد الفعلي في `local_db.dart` كان دائماً يشير إلى `'migrations/sale_return_migration.dart'` (نسبي → `lib/db/migrations/`)، فلم تكن هناك تبعية مكسورة — لكن الملف اليتيم كان دَيناً معمارياً حقيقياً.
+
+**عيب ترميز في رسالة الكوميت (F9):** رسالة `4dcfa7e` تبدأ بـ `ي╗┐S.4` — أثر UTF-8 BOM (`EF BB BF`) التقطه Git. السكربتات الجديدة تستخدم `UTF8Encoding($false)` وتكتب الرسالة عبر `git commit -F`.
+
+### S.5 التنظيف وإغلاق الفجوات — 2026-10-31
+
+#### S.5.1 حذف الملف اليتيم — `dde65be` (يُغلق F1)
+
+| البند | القيمة |
+|---|---|
+| **الكوميت** | `dde65be1444459a8557bdc30e3fe9015c2fc990a` |
+| **الملفات** | 1 (حذف) |
+| **الأسطر** | −108 |
+| **تحقق قبل** | HEAD مطابق، شجرة نظيفة، لا imports للملف اليتيم (`git grep`)، canonical موجود ومتتبَّع، `local_db.dart` يشير إلى canonical. |
+| **تحقق قبل (بناء)** | `flutter analyze` exit=0، `flutter test test/menu/sidebar_filter_test.dart` exit=0. |
+| **تحقق بعد (بناء)** | نفس النتائج — exit=0 / exit=0. |
+| **نسخة احتياطية** | `C:\albaraka_ops\backups_before_delete\s5_1_20261031_193937\sale_return_migration_ORPHAN.dart` (SHA256: `1FB48813…`) |
+| **سجلات** | `C:\albaraka_ops\logs\s5_1_20261031_193937\` |
+
+#### S.5.2 أرشفة العناصر غير المتتبعة — (يُغلق F2 وF3)
+
+**قبل التنفيذ:** 3 عناصر untracked في `git status`:
+```
+?? RESUME_POINT_NEXT_SESSION_2026-10-31.md
+?? albaraka_pos/scripts/
+?? scripts/
+```
+
+**بعد التنفيذ:** صفر untracked.
+
+**الأرشيف:** `C:\albaraka_ops\archive\s5_2_20261031_195858\`
+
+| الأصل | الأرشيف | الحجم | SHA256 (بادئة) |
+|---|---|---|---|
+| `scripts/localdb_inspect.ps1` | `repo_root_scripts/` | 3,005 B | `938382D8…` |
+| `scripts/t32_commit.ps1` | `repo_root_scripts/` | 2,065 B | `5E2BD55E…` |
+| `scripts/t32_precommit.ps1` | `repo_root_scripts/` | 1,837 B | `6D44D899…` |
+| `scripts/t32_run.ps1` | `repo_root_scripts/` | 3,174 B | `A35594BA…` |
+| `scripts/t32_run_v2.ps1` | `repo_root_scripts/` | 3,296 B | `8AD31BF8…` |
+| `albaraka_pos/scripts/fix_sale_return.py` | `app_scripts/` | 1,599 B | `911450E3…` |
+| `RESUME_POINT_NEXT_SESSION_2026-10-31.md` | `resume_points/` | 1,823 B | `A7690AF5…` |
+
+**منهجية النقل:** `Copy → verify SHA256 → Remove source`. لو فشل التحقق بعد النسخ، المصدر يبقى (صفر فقدان).
+
+**ملاحظة على `fix_sale_return.py`:** سكربت Python من نمط `fix_*.py` المحظور في J.6. أُرشف بدل التنفيذ — لم يُشغَّل.
+
+**حذف المجلدات الفارغة:** `D:\albaraka\scripts` و `D:\albaraka\albaraka_pos\scripts` — بعد التأكد من فراغهما.
+
+#### S.5.3 هذا التوثيق — (يُغلق F4)
+
+- إضافة هذا القسم S إلى `docs/MASTER_PROJECT_DOCUMENT_ALBARAKA_POS.md`.
+- HEAD قبل هذا الالتزام: `dde65be` (ahead 44). بعده: ahead **45**.
+- المستند كان 696 سطراً، SHA256 `1264C7A0…`، UTF-8 BOM، CRLF. القسم S يُضاف بنفس الترميز والنهايات.
+
+### S.6 حالة الفجوات F1–F9 بعد S.5
+
+| # | الوصف | الحالة | الدليل |
+|---|---|---|---|
+| **F1** | `sale_return_migration.dart` orphan في `lib/migrations/` | ✅ مغلق | `dde65be` |
+| **F2** | `albaraka_pos/scripts/` untracked | ✅ مغلق | S.5.2 أرشفة |
+| **F3** | `scripts/` في جذر المستودع | ✅ مغلق | S.5.2 أرشفة |
+| **F4** | لا قسم S في SSoT | ✅ مغلق | هذا القسم |
+| **F5** | RESUME ملف منفصل | ✅ مغلق | S.5.2 أرشف الملف؛ S.7 أدناه هو نقطة الاستئناف الرسمية |
+| **F6** | T3.2 ACK-loss دورة كاملة على Hasura | ⏳ لم يبدأ | — |
+| **F7** | مزامنة ERP السحابية، القيد، المخزون | ⏳ لم يبدأ | — |
+| **F8** | `s4_commit.ps1`: `git add` قبل `analyze` | ⚠️ مُبطَل | السكربت مؤرشف؛ القالب القياسي الجديد يتحقق قبل `git add`. |
+| **F9** | `s4_commit.ps1`: BOM في رسالة الكوميت | ⚠️ أثر تاريخي في `4dcfa7e` | السكربتات الجديدة تستخدم `UTF8Encoding($false)` + `git commit -F`. |
+
+### S.7 نقطة الاستئناف الرسمية للجلسة القادمة
+
+> **هذا القسم يحل محل أي `RESUME_POINT_*.md`.** لا تُنشئ ملفات RESUME خارجية بعد الآن — تُحدَّث S.7 فقط.
+
+| البند | القيمة |
+|---|---|
+| **HEAD** | `dde65be` (هذا التوثيق يُضاف فوقه) |
+| **الفرع** | `main` |
+| **ahead بعد هذا الالتزام** | **45** |
+| **push / merge** | لم يُنفَّذ |
+| **حالة الشجرة** | نظيفة تماماً (صفر untracked) |
+
+#### S.7.1 الملفات المجمّدة (بصمات SHA256 عند S.5.3)
+
+| الملف | SHA256 |
+|---|---|
+| `lib/db/local_db.dart` | `7E740DEE59F184C3646779687975994359A0B311ED434F257C613603B0F85E0C` |
+| `lib/services/sale_return_repository.dart` | `46738EF673758C561E58647255B5AFB5B6804C7F4DD5B0A71406653226AB710E` |
+| `lib/services/sales_invoice_repository.dart` | `74FD41C4EF2C5CAACE5716A6E2632EEFE83060F0A825882737FCEFF19BF485A0` |
+| `lib/screens/operations/erp_sales_invoice_screen.dart` | `39FFB2C6C168A111A6E9DF3B2AB12E75C406FEC8BAF47A95FE370F8FFB075035` |
+
+**بالإضافة إلى:** التقارير الخمسة في S.3 + `main.dart` + `main_menu_bar.dart` + اختبارات S.3.
+
+#### S.7.2 المتبقي (أولويات الجلسة القادمة)
+
+| # | المهمة | النطاق |
+|---|---|---|
+| **F6** | T3.2 ACK-loss دورة كاملة على Hasura | `integration_test/` + صلاحيات فعلية |
+| **F7** | مزامنة ERP السحابية + القيد المحاسبي + أثر المخزون | `sales_invoice_repository` + Hasura + `economic_event_registry` |
+| **S.6-rest** | أي مهمة جديدة من خارطة E (v9.0.4+) | حسب التوجيه |
+
+#### S.7.3 قواعد الاستئناف
+
+1. **لا push / merge / tag** دون إذن صريح من GM.
+2. **لا لمس** `.env`، Hasura/Nhost، الثيمات، أو أثر رقعة خصم المخزون.
+3. **لا لمس** الملفات المجمّدة في S.7.1 دون إذن صريح.
+4. **لا `git reset` / `git clean -fd` / `git add -p` بأثر رجعي.**
+5. **لا تشغيل التطبيق على قاعدة المحل** — `Directory.systemTemp` فقط.
+6. **لا إنشاء ملفات RESUME خارجية** — S.7 هو المرجع.
+7. **سكربتات PowerShell:** UTF-8 with BOM، خارج المستودع، والتحقق قبل `git add`.
+8. **رسائل الكوميت:** `git commit -F <file>` مع `UTF8Encoding($false)` — لا `-m` متعدد الأسطر.
+
+### S.8 ملاحظات تشغيلية مكتسبة (إضافة إلى K.6)
+
+1. **الأرشفة قبل الحذف دائماً:** منهجية `Copy → verify SHA → Remove` في S.5.2 أثبتت أن الحذف الآمن يبدأ بالنسخ، لا ينتهي به.
+2. **`git rm` على ملف يتيم آمن إذا سبقه `git grep` كافٍ:** حراس S.5.1 (HEAD مطابق + `git grep` فارغ + canonical سليم + analyze/test قبل وبعد) تكفي لإغلاق ملف يتيم بكوميت مستقل.
+3. **BOM في رسالة الكوميت (F9) أثر حقيقي:** يظهر `ي╗┐` في `git log` ولا يمكن إصلاحه دون `git commit --amend` (وهو ممنوع). تجنَّبه من البداية بـ `UTF8Encoding($false)`.
+4. **`sale_return_migration.dart` كشف حدود S.4:** تتبع ملف دون التحقق من `git grep` على استيراداته ينتج orphan متتبَّعاً. **قاعدة جديدة:** أي ملف ترحيل يُتتبَّع يجب أن يمرّ بـ `git grep` قبل الكوميت.
+5. **نتائج `flutter analyze` السابقة لا تُغني عن إعادتها بعد الحذف:** S.5.1 أعاد analyze/test **قبل** و**بعد** الحذف. لو اكتفينا بـ "قبل"، لكنا كنا نعتمد على افتراض لا دليل.
+6. **`.gitignore` قد يتغيّر:** التقرير الحالي يقول `'docs' not found in .gitignore` بينما K.6 يقول العكس. **قاعدة:** تحقق من `.gitignore` عند كل `git add`، واستخدم `git add -f` عندما تكون الحالة غامضة.
+7. **لا تخترع ملفات RESUME:** S.7 في SSoT هو نقطة الاستئناف. أي ملف RESUME خارجي = مصدر انحراف صامت (drift) — كما أثبتت تجربة S.5.2.
+8. **أرقام diffstat في رسالة الكوميت قد تكون قديمة:** `adef7ef` يذكر "2 files / +53" بينما `git show --stat` يقول "3 files / +180". **قاعدة:** `git show --stat` هو المرجع، لا نص الرسالة.
+9. **ترميز المستند:** `MASTER_...md` له UTF-8 BOM + CRLF حصرياً (695 CRLF، صفر LF). أي إلحاق يجب أن يحافظ على كلا الخاصيتين، وإلا كسرنا اتساق المستند بأكمله.
