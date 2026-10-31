@@ -67,15 +67,15 @@ class _AlertsScreenState extends State<AlertsScreen>
       SELECT p.sku, p.name, p.category_slug, p.unit_id, p.stock_qty,
              (SELECT MAX(s.occurred_at) FROM sale_lines_local sl
               JOIN sales_local s ON s.id = sl.sale_id
-              WHERE sl.product_id = p.id) AS last_sale
+              WHERE sl.product_id = p.id AND s.status != 'erp_local_only') AS last_sale
       FROM products_local p
       WHERE p.stock_qty > 0
         AND (SELECT MAX(s.occurred_at) FROM sale_lines_local sl
              JOIN sales_local s ON s.id = sl.sale_id
-             WHERE sl.product_id = p.id) < '$cutoff'
+             WHERE sl.product_id = p.id AND s.status != 'erp_local_only') < '$cutoff'
          OR (SELECT MAX(s.occurred_at) FROM sale_lines_local sl
              JOIN sales_local s ON s.id = sl.sale_id
-             WHERE sl.product_id = p.id) IS NULL
+             WHERE sl.product_id = p.id AND s.status != 'erp_local_only') IS NULL
       ORDER BY last_sale ASC
       LIMIT 500
     ''');

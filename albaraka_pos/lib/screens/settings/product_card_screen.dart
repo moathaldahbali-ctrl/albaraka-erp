@@ -129,7 +129,7 @@ class _ProductCardScreenState extends State<ProductCardScreen> {
              sl.unit_code, s.invoice_number, s.occurred_at
       FROM sale_lines_local sl
       JOIN sales_local s ON s.id = sl.sale_id
-      WHERE sl.product_id = ?
+      WHERE sl.product_id = ? AND s.status != 'erp_local_only'
       ORDER BY s.occurred_at DESC
       LIMIT 20
     ''', [productId]);

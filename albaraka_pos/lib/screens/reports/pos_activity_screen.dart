@@ -54,7 +54,7 @@ class _PosActivityScreenState extends State<PosActivityScreen> {
              s.customer_name, u.display_name AS cashier_name
       FROM sales_local s
       LEFT JOIN users_local u ON u.id = s.cashier_id
-      WHERE 1=1 $where
+      WHERE 1=1 AND s.status != 'erp_local_only' $where
       ORDER BY s.occurred_at DESC
       LIMIT 500
     ''');

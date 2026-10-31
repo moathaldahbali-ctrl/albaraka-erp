@@ -173,6 +173,7 @@ class _StockBalanceScreenState extends State<StockBalanceScreen>
                sl.subtotal, s.invoice_number, s.occurred_at, s.payment_method
         FROM sale_lines_local sl
         JOIN sales_local s ON s.id = sl.sale_id
+        WHERE s.status != 'erp_local_only'
         ORDER BY s.occurred_at DESC
         LIMIT 200
       ''');

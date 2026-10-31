@@ -78,7 +78,7 @@ class _ExpiredProductsScreenState extends State<ExpiredProductsScreen> {
              standard_cost, sale_price,
              (SELECT MAX(s.occurred_at) FROM sale_lines_local sl
               JOIN sales_local s ON s.id = sl.sale_id
-              WHERE sl.product_id = products_local.id) AS last_sale
+              WHERE sl.product_id = products_local.id AND s.status != 'erp_local_only') AS last_sale
       FROM products_local
       WHERE stock_qty <= 0 $catWhere $searchWhere
       ORDER BY name ASC

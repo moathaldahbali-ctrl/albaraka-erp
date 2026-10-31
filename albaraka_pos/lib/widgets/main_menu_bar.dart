@@ -4,6 +4,7 @@ import '../services/auth_service.dart';
 
 /// v9.3 — شريط القوائم مع فلترة حسب الصلاحيات
 class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
+  final VoidCallback? onOpenErpSalesInvoice;
   final VoidCallback onNewSale;
   final VoidCallback onSync;
   final VoidCallback onCloseSession;
@@ -28,6 +29,7 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback? onOpenSuppliersManage;
 
   const MainMenuBar({
+    this.onOpenErpSalesInvoice,
     super.key,
     required this.onNewSale,
     required this.onSync,
@@ -157,7 +159,7 @@ class MainMenuBar extends StatelessWidget implements PreferredSizeWidget {
                 _perm(
                   label: 'فاتورة مبيعات',
                   icon: Icons.point_of_sale,
-                  onPressed: onNewSale,
+                  onPressed: onOpenErpSalesInvoice,
                   permission: 'ops.sales_invoice.create',
                 ),
                 _perm(

@@ -24,6 +24,7 @@ import 'package:intl/intl.dart' hide TextDirection;
 
 import 'core/env.dart';
 import 'services/graphql_client_service.dart';
+import 'screens/operations/erp_sales_invoice_screen.dart';
 import 'db/local_db.dart';
 import 'screens/login_screen.dart';
 import 'screens/sale_screen.dart';
@@ -760,6 +761,38 @@ class _HomePageState extends State<HomePage> {
   }
 
   // ------------ Build ------------
+
+  Future<void> _openErpSalesInvoice() async {
+    final auth = AuthService.instance;
+    final role = (auth.roleName ?? '').trim().toLowerCase().replaceAll(
+      RegExp(r'[\s-]+'),
+      '_',
+    );
+    final isGeneralManager = <String>{
+      'general_manager',
+      'generalmanager',
+      'gm',
+    }.contains(role);
+
+    if (!auth.has('ops.sales_invoice.create') || !isGeneralManager) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            '\u063A\u064A\u0631 \u0645\u0635\u0631\u062D \u0644\u0641\u0627\u062A\u0648\u0631\u0629 \u0645\u0628\u064A\u0639\u0627\u062A \u0627\u0644\u0645\u062F\u064A\u0631 \u0627\u0644\u0639\u0627\u0645',
+          ),
+        ),
+      );
+      return;
+    }
+
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ErpSalesInvoiceScreen()),
+    );
+    await _refreshPendingCount();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -842,6 +875,7 @@ class _HomePageState extends State<HomePage> {
                 MaterialPageRoute(builder: (_) => const UsersScreen()),
               );
             },
+              onOpenErpSalesInvoice: _openErpSalesInvoice,
           ),
           Container(height: 2, color: kBrandGold),
           Expanded(
