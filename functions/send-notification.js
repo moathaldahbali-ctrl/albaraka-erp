@@ -98,7 +98,10 @@ async function sendViaHttpSms({ phoneE164, messageBody, idempotencyKey }) {
       headers['X-API-Key'] = apiKey.trim();
     }
   }
-  const textBeeRecipient = phoneE164.startsWith('+') ? phoneE164 : `+${phoneE164}`;
+  const cleanDigits = String(phoneE164).replace(/^\+/, '');
+  const textBeeRecipient = /^967\d{9}$/.test(cleanDigits)
+    ? cleanDigits.slice(3)
+    : `+${cleanDigits}`;
   const payload = isTextBee
     ? {
         recipients: [textBeeRecipient],
