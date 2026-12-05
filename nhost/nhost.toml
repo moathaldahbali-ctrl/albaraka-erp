@@ -222,3 +222,7 @@ value = '{{ secrets.SMS_GATEWAY_URL }}'
 [[global.environment]]
 name = 'SMS_API_KEY'
 value = '{{ secrets.SMS_API_KEY }}'
+
+[[global.environment]]
+name = 'CUTTLY_API_KEY'
+value = '{{ secrets.CUTTLY_API_KEY }}'

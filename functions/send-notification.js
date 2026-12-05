@@ -110,25 +110,48 @@ async function sendViaHttpSms({ phoneE164, messageBody, idempotencyKey }) {
       const docMatch = String(messageBody).match(/#(\S+)/);
       const amtMatch = String(messageBody).match(/بقيمة\s+([^\n]+)/);
       const docNo = docMatch ? docMatch[1] : '';
-      const amtAr = amtMatch ? amtMatch[1].trim() : '';
+      const amtNum = amtMatch ? amtMatch[1].replace(/[^\d.,]/g, '') : '';
       let shortUrl = '';
-      try {
-        const ac = new AbortController();
-        const t = setTimeout(() => ac.abort(), 3000);
-        const sRes = await fetch(
-          `https://v.gd/create.php?format=simple&url=${encodeURIComponent(longUrl)}`,
-          { signal: ac.signal }
-        );
-        clearTimeout(t);
-        if (sRes.ok) {
-          const txt = (await sRes.text()).trim();
-          if (txt.startsWith('http') && txt.length <= 35) shortUrl = txt;
-        }
-      } catch (_) {}
+      const cuttlyKey = (process.env.CUTTLY_API_KEY || '').trim();
+      if (cuttlyKey) {
+        try {
+          const ac = new AbortController();
+          const t = setTimeout(() => ac.abort(), 4000);
+          const cRes = await fetch(
+            `https://cutt.ly/api/api.php?key=${encodeURIComponent(cuttlyKey)}&short=${encodeURIComponent(longUrl)}`,
+            { signal: ac.signal }
+          );
+          clearTimeout(t);
+          if (cRes.ok) {
+            const cData = await cRes.json();
+            if (cData && cData.url && cData.url.status === 7 && cData.url.shortLink) {
+              shortUrl = String(cData.url.shortLink).trim();
+            }
+          }
+        } catch (_) {}
+      }
+      if (!shortUrl) {
+        try {
+          const ac = new AbortController();
+          const t = setTimeout(() => ac.abort(), 3000);
+          const sRes = await fetch(
+            `https://v.gd/create.php?format=simple&url=${encodeURIComponent(longUrl)}`,
+            { signal: ac.signal }
+          );
+          clearTimeout(t);
+          if (sRes.ok) {
+            const txt = (await sRes.text()).trim();
+            if (txt.startsWith('http') && txt.length <= 35) shortUrl = txt;
+          }
+        } catch (_) {}
+      }
       if (shortUrl) {
-        finalSmsBody = `بقالة وبهارات البركة\n${docNo ? '#' + docNo : ''}${amtAr ? ': ' + amtAr : ''}\n${shortUrl}`;
+        const refPart = `${docNo ? '#' + docNo : ''}${amtNum ? ': ' + amtNum : ''}`;
+        const opt1 = `بقالة وبهارات البركة\nفاتورة ${refPart}\n${shortUrl}`;
+        const opt2 = `بقالة وبهارات البركة\n${refPart}\n${shortUrl}`;
+        const opt3 = `البركة ${refPart}\n${shortUrl}`;
+        finalSmsBody = opt1.length <= 70 ? opt1 : (opt2.length <= 70 ? opt2 : opt3);
       } else {
-        const amtNum = amtAr.replace(/[^\d.,]/g, '');
         finalSmsBody = `AlBaraka${docNo ? ' #' + docNo : ''}${amtNum ? ' ' + amtNum + ' YER' : ''}\n${longUrl}`;
       }
     }
