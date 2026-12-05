@@ -93,15 +93,22 @@ async function sendViaHttpSms({ phoneE164, messageBody, idempotencyKey }) {
     headers['Authorization'] = `Bearer ${apiKey}`;
     headers['X-API-Key'] = apiKey;
   }
+  const isTextBee = gatewayUrl.toLowerCase().includes('textbee');
+  const payload = isTextBee
+    ? {
+        recipients: [phoneE164],
+        message: messageBody,
+      }
+    : {
+        to: phoneE164,
+        sender: senderId,
+        message: messageBody,
+        idempotency_key: idempotencyKey,
+      };
   const res = await fetch(gatewayUrl, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      to: phoneE164,
-      sender: senderId,
-      message: messageBody,
-      idempotency_key: idempotencyKey,
-    }),
+    body: JSON.stringify(payload),
   });
   const rawText = await res.text();
   if (!res.ok) {
