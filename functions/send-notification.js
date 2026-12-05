@@ -126,7 +126,7 @@ async function sendViaHttpSms({ phoneE164, messageBody, idempotencyKey }) {
         }
       } catch (_) {}
       if (shortUrl) {
-        finalSmsBody = `البركة${docNo ? ' #' + docNo : ''}${amtAr ? ': ' + amtAr : ''}\n${shortUrl}`;
+        finalSmsBody = `بقالة وبهارات البركة\n${docNo ? '#' + docNo : ''}${amtAr ? ': ' + amtAr : ''}\n${shortUrl}`;
       } else {
         const amtNum = amtAr.replace(/[^\d.,]/g, '');
         finalSmsBody = `AlBaraka${docNo ? ' #' + docNo : ''}${amtNum ? ' ' + amtNum + ' YER' : ''}\n${longUrl}`;
