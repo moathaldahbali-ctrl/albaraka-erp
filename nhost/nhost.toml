@@ -210,3 +210,15 @@ adminPassword = '{{ secrets.GRAFANA_ADMIN_PASSWORD }}'
 enabled = false
 
 [observability.grafana.contacts]
+
+[[global.environment]]
+name = 'NOTIFICATION_DRY_RUN'
+value = '{{ secrets.NOTIFICATION_DRY_RUN }}'
+
+[[global.environment]]
+name = 'SMS_GATEWAY_URL'
+value = '{{ secrets.SMS_GATEWAY_URL }}'
+
+[[global.environment]]
+name = 'SMS_API_KEY'
+value = '{{ secrets.SMS_API_KEY }}'
