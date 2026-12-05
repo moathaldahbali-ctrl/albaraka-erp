@@ -88,15 +88,20 @@ async function sendViaHttpSms({ phoneE164, messageBody, idempotencyKey }) {
   if (!gatewayUrl) {
     throw new Error('SMS_GATEWAY_URL is not configured');
   }
+  const isTextBee = gatewayUrl.toLowerCase().includes('textbee');
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
-    headers['X-API-Key'] = apiKey;
+    if (isTextBee) {
+      headers['x-api-key'] = apiKey.trim();
+    } else {
+      headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+      headers['X-API-Key'] = apiKey.trim();
+    }
   }
-  const isTextBee = gatewayUrl.toLowerCase().includes('textbee');
+  const textBeeRecipient = phoneE164.startsWith('+') ? phoneE164 : `+${phoneE164}`;
   const payload = isTextBee
     ? {
-        recipients: [phoneE164],
+        recipients: [textBeeRecipient],
         message: messageBody,
       }
     : {
