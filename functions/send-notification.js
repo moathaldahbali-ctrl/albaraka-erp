@@ -198,6 +198,10 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, ...smsRes });
     }
     if (channel === 'whatsapp_link' || channel === 'whatsapp_pdf') {
+      if (!process.env.WHATSAPP_ACCESS_TOKEN && process.env.SMS_GATEWAY_URL) {
+        const smsRes = await sendViaHttpSms({ phoneE164, messageBody, idempotencyKey });
+        return res.status(200).json({ ok: true, fallback_used: true, ...smsRes });
+      }
       const waRes = await sendViaWhatsAppCloud({ phoneE164, messageBody, docNo, publicUrl });
       return res.status(200).json({ ok: true, ...waRes });
     }
