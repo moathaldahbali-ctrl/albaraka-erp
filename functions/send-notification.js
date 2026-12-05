@@ -102,10 +102,41 @@ async function sendViaHttpSms({ phoneE164, messageBody, idempotencyKey }) {
   const textBeeRecipient = /^967\d{9}$/.test(cleanDigits)
     ? cleanDigits.slice(3)
     : `+${cleanDigits}`;
+  let finalSmsBody = messageBody;
+  if (isTextBee) {
+    const urlMatch = String(messageBody).match(/https?:\/\/\S+/);
+    if (urlMatch) {
+      const longUrl = urlMatch[0];
+      const docMatch = String(messageBody).match(/#(\S+)/);
+      const amtMatch = String(messageBody).match(/بقيمة\s+([^\n]+)/);
+      const docNo = docMatch ? docMatch[1] : '';
+      const amtAr = amtMatch ? amtMatch[1].trim() : '';
+      let shortUrl = '';
+      try {
+        const ac = new AbortController();
+        const t = setTimeout(() => ac.abort(), 3000);
+        const sRes = await fetch(
+          `https://tinyurl.com/api-create.php?url=${encodeURIComponent(longUrl)}`,
+          { signal: ac.signal }
+        );
+        clearTimeout(t);
+        if (sRes.ok) {
+          const txt = (await sRes.text()).trim();
+          if (txt.startsWith('http') && txt.length <= 35) shortUrl = txt;
+        }
+      } catch (_) {}
+      if (shortUrl) {
+        finalSmsBody = `البركة${docNo ? ' #' + docNo : ''}${amtAr ? ': ' + amtAr : ''}\n${shortUrl}`;
+      } else {
+        const amtNum = amtAr.replace(/[^\d.,]/g, '');
+        finalSmsBody = `AlBaraka${docNo ? ' #' + docNo : ''}${amtNum ? ' ' + amtNum + ' YER' : ''}\n${longUrl}`;
+      }
+    }
+  }
   const payload = isTextBee
     ? {
         recipients: [textBeeRecipient],
-        message: messageBody,
+        message: finalSmsBody,
       }
     : {
         to: phoneE164,
