@@ -19,27 +19,39 @@ function ltrCode(val, prefix = '') {
 function renderLogo(companyName) {
   return `<img class="brand-logo" src="${ALBARAKA_LOGO_DATA_URI}" alt="${esc(companyName || 'البركة')}" />`;
 }
-function renderBalancesList(financials) {
-  const list =
-    Array.isArray(financials?.balances_by_currency) && financials.balances_by_currency.length > 0
-      ? financials.balances_by_currency
-      : [
-          {
-            currency_code: financials?.currency_code || 'YER',
-            symbol: financials?.currency_symbol || 'ر.ي',
-            balance: financials?.remaining_balance ?? 0,
-          },
-        ];
+function getBalancesList(financials) {
+  return Array.isArray(financials?.balances_by_currency) && financials.balances_by_currency.length > 0
+    ? financials.balances_by_currency
+    : [
+        {
+          currency_code: financials?.currency_code || 'YER',
+          symbol: financials?.currency_symbol || 'ر.ي',
+          balance: financials?.remaining_balance ?? 0,
+        },
+      ];
+}
+function renderInvoiceBalances(financials) {
+  const list = getBalancesList(financials);
   return list
     .map(
       (b) =>
-        `<div class="bal-row"><span>الرصيد المتبقي (${esc(b.currency_code)}):</span> <strong><bdi dir="ltr">${fmtNum(b.balance)}</bdi> ${esc(b.symbol)}</strong></div>`
+        `<div class="bal-row"><span>إجمالي الرصيد المتبقي${list.length > 1 ? ` (${esc(b.currency_code)})` : ''}</span><strong><bdi dir="ltr">${fmtNum(b.balance)}</bdi> ${esc(b.symbol)}</strong></div>`
+    )
+    .join('');
+}
+function renderVoucherBalances(financials) {
+  const list = getBalancesList(financials);
+  return list
+    .map(
+      (b) =>
+        `<div class="v-bal-pill"><span class="muted">الرصيد المتبقي${list.length > 1 ? ` (${esc(b.currency_code)})` : ''}:</span> <strong class="bal-val"><bdi dir="ltr">${fmtNum(b.balance)}</bdi> ${esc(b.symbol)}</strong></div>`
     )
     .join('');
 }
 function renderInvoiceOrReturn(snap, p) {
   const isReturn = snap.doc_type === 'sales_return';
   const accent = isReturn ? '#9B1C31' : '#0B6B4F';
+  const accentSoft = isReturn ? '#FEF2F2' : '#F0FDF4';
   const meta = p.meta || {};
   const company = p.company || {};
   const customer = p.customer || {};
@@ -50,19 +62,19 @@ function renderInvoiceOrReturn(snap, p) {
   const rowsHtml = items
     .map(
       (it) => `
-    <tr>
-      <td>
-        <div class="item-name">${esc(it.name)}</div>
-        ${it.unit_name ? `<div class="item-unit">الوحدة: ${esc(it.unit_name)}</div>` : ''}
-      </td>
-      <td class="num bold">${esc(it.qty)} ${esc(it.unit_name || '')}</td>
-      <td class="num"><bdi dir="ltr">${fmtNum(it.unit_price)}</bdi></td>
-      <td class="num bold"><bdi dir="ltr">${fmtNum(it.line_total)}</bdi></td>
-    </tr>`
+      <tr>
+        <td class="col-item">
+          <div class="item-name">${esc(it.name)}</div>
+          ${it.unit_name ? `<div class="item-unit">الوحدة: ${esc(it.unit_name)}</div>` : ''}
+        </td>
+        <td class="col-qty bold">${esc(it.qty)} ${esc(it.unit_name || '')}</td>
+        <td class="col-price"><bdi dir="ltr">${fmtNum(it.unit_price)}</bdi></td>
+        <td class="col-total bold"><bdi dir="ltr">${fmtNum(it.line_total)}</bdi></td>
+      </tr>`
     )
     .join('');
   return `
-    <div class="sheet invoice-sheet" style="--accent:${accent}">
+    <div class="sheet invoice-sheet" style="--accent:${accent};--accent-soft:${accentSoft}">
       <div class="top-bar"></div>
       <div class="gold-line"></div>
       ${snap.doc_status !== 'active' ? `<div class="void-banner">مستند ملغى / معكوس ${snap.void_reason ? `— ${esc(snap.void_reason)}` : ''}</div>` : ''}
@@ -70,35 +82,43 @@ function renderInvoiceOrReturn(snap, p) {
         <div class="col-company">
           <div class="brand-row">
             ${renderLogo(company.name)}
-            <div>
-              <div class="brand-name">${esc(company.name || 'بقالة وبهارات البركة')}</div>
-              ${company.branch_badge ? `<span class="badge-gold">${esc(company.branch_badge)}</span>` : ''}
-              <div class="muted small">${esc(company.address || '')}${company.phone ? ` | هاتف: ${ltrCode(company.phone)}` : ''}</div>
+            <div class="brand-info">
+              <div class="brand-title-line">
+                <span class="brand-name">${esc(company.name || 'بقالة وبهارات البركة')}</span>
+                ${company.branch_badge ? `<span class="badge-gold">${esc(company.branch_badge)}</span>` : ''}
+              </div>
+              <div class="muted xs">${esc(company.address || '')}${company.phone ? ` &nbsp;|&nbsp; هاتف: ${ltrCode(company.phone)}` : ''}</div>
             </div>
           </div>
           <div class="customer-box">
-            <div><span class="muted">العميل:</span> <strong>${esc(customer.name || snap.party_name)}</strong> ${customer.phone ? `<span class="sep">|</span> <span class="muted">جوال:</span> <strong>${ltrCode(customer.phone)}</strong>` : ''}</div>
-            <div class="small muted">الفرع: ${esc(meta.branch_name || '-')} <span class="sep">|</span> المستودع: ${esc(meta.warehouse_name || '-')}</div>
+            <div class="cust-row">
+              <span><span class="muted">العميل:</span> <strong>${esc(customer.name || snap.party_name)}</strong></span>
+              ${customer.phone ? `<span><span class="muted">جوال:</span> <strong>${ltrCode(customer.phone)}</strong></span>` : ''}
+            </div>
+            <div class="cust-row xs muted">
+              <span>الفرع: <strong class="dark">${esc(meta.branch_name || '-')}</strong></span>
+              <span>المستودع: <strong class="dark">${esc(meta.warehouse_name || '-')}</strong></span>
+            </div>
           </div>
         </div>
         <div class="col-meta">
           <h1 class="doc-title">${esc(meta.doc_title_ar || (isReturn ? 'فاتورة مردود مبيعات' : 'فاتورة مبيعات'))}</h1>
           <table class="meta-table">
-            <tr><th>رقم المستند</th><td class="bold">${ltrCode(snap.doc_no, '#')}</td></tr>
+            <tr><th>رقم الفاتورة</th><td class="bold">${ltrCode(snap.doc_no, '#')}</td></tr>
             <tr><th>الوقت والتاريخ</th><td>${ltrCode(meta.issued_at || snap.created_at)}</td></tr>
             <tr><th>الدفع / العملة</th><td class="bold">${esc(meta.payment_mode_ar || '-')} (${esc(fin.currency_code || snap.currency_code)})</td></tr>
             ${meta.original_invoice_no ? `<tr><th>مرجع الفاتورة</th><td class="bold">${ltrCode(meta.original_invoice_no, '#')}</td></tr>` : ''}
-            <tr><th>${esc(staff.role_label_ar || 'الكاشير')}</th><td class="bold">${esc(staff.name || '-')}</td></tr>
+            <tr><th>${esc(staff.role_label_ar || 'الكاشير / المندوب')}</th><td class="bold">${esc(staff.name || '-')}</td></tr>
           </table>
         </div>
       </div>
       <table class="items-table">
         <thead>
           <tr>
-            <th>المنتج / الخدمة</th>
-            <th class="num">الكمية</th>
-            <th class="num">سعر الوحدة</th>
-            <th class="num">الإجمالي</th>
+            <th class="col-item">المنتج / الخدمة</th>
+            <th class="col-qty">الكمية</th>
+            <th class="col-price">سعر الوحدة</th>
+            <th class="col-total">الإجمالي</th>
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
@@ -106,47 +126,52 @@ function renderInvoiceOrReturn(snap, p) {
       <div class="totals-wrap">
         <div class="totals-card">
           <div class="total-primary">
-            <span>${isReturn ? 'إجمالي المردود المخصوم' : 'صافي الإجمالي المستحق'}</span>
+            <span>${isReturn ? 'صافي المردود المخصوم' : 'صافي الإجمالي المستحق'}</span>
             <strong><bdi dir="ltr">${fmtNum(fin.net_total ?? snap.net_amount)}</bdi> ${esc(fin.currency_symbol || snap.currency_code)}</strong>
           </div>
-          ${Number(fin.paid_amount || 0) > 0 ? `<div class="total-sub"><span>المدفوع:</span> <strong><bdi dir="ltr">${fmtNum(fin.paid_amount)}</bdi> ${esc(fin.currency_symbol || snap.currency_code)}</strong></div>` : ''}
-          <div class="total-balances">${renderBalancesList(fin)}</div>
+          ${Number(fin.paid_amount || 0) > 0 ? `<div class="total-sub"><span>المدفوع</span><strong><bdi dir="ltr">${fmtNum(fin.paid_amount)}</bdi> ${esc(fin.currency_symbol || snap.currency_code)}</strong></div>` : ''}
+          <div class="total-balances">${renderInvoiceBalances(fin)}</div>
         </div>
       </div>
       ${
         terms.length > 0
-          ? `<div class="terms-box"><div class="bold small">شروط وأحكام معتمدة:</div><ul>${terms.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>`
+          ? `<div class="terms-box"><div class="bold xs dark">شروط وأحكام معتمدة:</div><ul>${terms.map((t) => `<li>${esc(t)}</li>`).join('')}</ul></div>`
           : ''
       }
       <div class="doc-footer">
         <div class="disclaimer">${esc(p.footer?.auto_disclaimer || 'تم إصدار هذه الفاتورة إلكترونياً من نظام البركة ولا تحتاج إلى توقيع أو ختم.')}</div>
-        ${company.phone ? `<div class="small muted">للتواصل والدعم: ${ltrCode(company.phone)}</div>` : ''}
+        ${company.phone ? `<div class="xs muted">للتواصل والدعم: ${ltrCode(company.phone)}</div>` : ''}
       </div>
     </div>`;
 }
 function renderVoucher(snap, p) {
   const isPayment = snap.doc_type === 'payment_voucher';
   const accent = isPayment ? '#9B1C31' : '#0B6B4F';
+  const accentSoft = isPayment ? '#FEF2F2' : '#F0FDF4';
   const meta = p.meta || {};
   const company = p.company || {};
   const body = p.body || {};
   const fin = p.financials || {};
   const staff = p.staff || {};
   return `
-    <div class="sheet voucher-sheet" style="--accent:${accent}">
+    <div class="sheet voucher-sheet" style="--accent:${accent};--accent-soft:${accentSoft}">
       ${snap.doc_status !== 'active' ? `<div class="void-banner">سند ملغى / معكوس ${snap.void_reason ? `— ${esc(snap.void_reason)}` : ''}</div>` : ''}
       <div class="v-header">
-        <div class="v-company brand-row">
-          ${renderLogo(company.name)}
-          <div>
-            <div class="brand-name">${esc(company.name || 'بقالة وبهارات البركة')}</div>
-            ${company.branch_badge ? `<span class="badge-gold">${esc(company.branch_badge)}</span>` : ''}
-            <div class="small muted">${esc(company.address || '')}${company.phone ? ` | هاتف: ${ltrCode(company.phone)}` : ''}</div>
+        <div class="v-company">
+          <div class="brand-row">
+            ${renderLogo(company.name)}
+            <div class="brand-info">
+              <div class="brand-name v-brand-name">${esc(company.name || 'بقالة وبهارات البركة')}</div>
+              ${company.branch_badge ? `<span class="badge-gold">${esc(company.branch_badge)}</span>` : ''}
+              <div class="xs muted">${esc(company.address || '')}${company.phone ? ` | هاتف: ${ltrCode(company.phone)}` : ''}</div>
+            </div>
           </div>
         </div>
-        <div class="v-badge">${esc(meta.doc_title_ar || (isPayment ? 'سند صرف مالي' : 'سند قبض مالي'))}</div>
-        <div class="v-meta small">
-          <div><span class="muted">الفرع:</span> ${esc(meta.branch_name || '-')}</div>
+        <div class="v-center">
+          <div class="v-badge">${esc(meta.doc_title_ar || (isPayment ? 'سند صرف مالي' : 'سند قبض مالي'))}</div>
+        </div>
+        <div class="v-meta">
+          <div><span class="muted">الفرع:</span> <strong>${esc(meta.branch_name || '-')}</strong></div>
           <div><span class="muted">رقم السند:</span> <strong>${ltrCode(snap.doc_no, '#')}</strong></div>
           <div><span class="muted">التاريخ:</span> ${ltrCode(meta.issued_at || snap.created_at)}</div>
         </div>
@@ -158,25 +183,25 @@ function renderVoucher(snap, p) {
       </div>
       <div class="v-amount-box">
         <div class="v-amount-right">
-          <span class="muted">مبلغاً وقدره:</span>
+          <span class="muted bold">مبلغاً وقدره:</span>
           <span class="amount-pill"><bdi dir="ltr">${fmtNum(body.amount ?? snap.net_amount)}</bdi> ${esc(fin.currency_symbol || snap.currency_code)}</span>
         </div>
         <div class="v-amount-left">
           <div class="method-pill">${esc(body.payment_method_ar || 'نقداً (كاش)')}${body.reference_no ? ` — مرجع: ${ltrCode(body.reference_no)}` : ''}</div>
-          <div class="voucher-balances">${renderBalancesList(fin)}</div>
+          <div class="v-balances-stack">${renderVoucherBalances(fin)}</div>
         </div>
       </div>
       <div class="v-desc-line">
-        <span class="muted">وذلك عن:</span>
-        <span>${esc(body.description || '-')}</span>
+        <span class="muted bold">وذلك عن:</span>
+        <span class="v-desc-text">${esc(body.description || '-')}</span>
       </div>
       <div class="v-sign-row">
         <div class="v-sign-box">
-          <div class="small muted">${isPayment ? 'الصارف' : 'المستلم'}</div>
-          <div class="bold">${esc(staff.name || '-')}</div>
+          <div class="xs muted">${isPayment ? 'الصارف' : 'المستلم'}</div>
+          <div class="v-sign-name">${esc(staff.name || '-')}</div>
         </div>
       </div>
-      <div class="doc-footer">
+      <div class="doc-footer v-footer">
         <div class="disclaimer">${esc(p.footer?.auto_disclaimer || 'هذا الإشعار آلي ومعتمد من نظام البركة ولا يحتاج إلى توقيع أو ختم.')}</div>
       </div>
     </div>`;
@@ -190,33 +215,38 @@ function renderStatement(snap, p) {
   const rowsHtml = entries
     .map(
       (e) => `
-    <tr>
-      <td>${ltrCode(e.date)}</td>
-      <td class="bold">${ltrCode(e.doc_no, '#')}</td>
-      <td>${esc(e.description)}</td>
-      <td class="num"><bdi dir="ltr">${fmtNum(e.debit)}</bdi></td>
-      <td class="num"><bdi dir="ltr">${fmtNum(e.credit)}</bdi></td>
-      <td class="num bold"><bdi dir="ltr">${fmtNum(e.running_balance)}</bdi></td>
-    </tr>`
+      <tr>
+        <td class="nowrap">${ltrCode(e.date)}</td>
+        <td class="bold nowrap">${ltrCode(e.doc_no, '#')}</td>
+        <td>${esc(e.description)}</td>
+        <td class="col-price"><bdi dir="ltr">${fmtNum(e.debit)}</bdi></td>
+        <td class="col-price"><bdi dir="ltr">${fmtNum(e.credit)}</bdi></td>
+        <td class="col-total bold"><bdi dir="ltr">${fmtNum(e.running_balance)}</bdi></td>
+      </tr>`
     )
     .join('');
   return `
-    <div class="sheet invoice-sheet" style="--accent:#0B6B4F">
+    <div class="sheet invoice-sheet" style="--accent:#0B6B4F;--accent-soft:#F0FDF4">
       <div class="top-bar"></div>
       <div class="gold-line"></div>
       <div class="inv-header">
         <div class="col-company">
           <div class="brand-row">
             ${renderLogo(company.name)}
-            <div>
-              <div class="brand-name">${esc(company.name || 'بقالة وبهارات البركة')}</div>
-              ${company.branch_badge ? `<span class="badge-gold">${esc(company.branch_badge)}</span>` : ''}
-              <div class="small muted">${esc(company.address || '')}${company.phone ? ` | هاتف: ${ltrCode(company.phone)}` : ''}</div>
+            <div class="brand-info">
+              <div class="brand-title-line">
+                <span class="brand-name">${esc(company.name || 'بقالة وبهارات البركة')}</span>
+                ${company.branch_badge ? `<span class="badge-gold">${esc(company.branch_badge)}</span>` : ''}
+              </div>
+              <div class="xs muted">${esc(company.address || '')}${company.phone ? ` &nbsp;|&nbsp; هاتف: ${ltrCode(company.phone)}` : ''}</div>
             </div>
           </div>
           <div class="customer-box">
-            <div><span class="muted">العميل:</span> <strong>${esc(customer.name || snap.party_name)}</strong></div>
-            <div class="small muted">الفترة: من ${ltrCode(body.period_from || '-')} إلى ${ltrCode(body.period_to || '-')} <span class="sep">|</span> العملة: <strong>${esc(fin.currency_code || snap.currency_code)}</strong></div>
+            <div class="cust-row"><span><span class="muted">العميل:</span> <strong>${esc(customer.name || snap.party_name)}</strong></span></div>
+            <div class="cust-row xs muted">
+              <span>الفترة: من ${ltrCode(body.period_from || '-')} إلى ${ltrCode(body.period_to || '-')}</span>
+              <span>العملة: <strong class="dark">${esc(fin.currency_code || snap.currency_code)}</strong></span>
+            </div>
           </div>
         </div>
         <div class="col-meta">
@@ -235,9 +265,9 @@ function renderStatement(snap, p) {
             <th>التاريخ</th>
             <th>المرجع</th>
             <th>البيان</th>
-            <th class="num">مدين</th>
-            <th class="num">دائن</th>
-            <th class="num">الرصيد</th>
+            <th class="col-price">مدين</th>
+            <th class="col-price">دائن</th>
+            <th class="col-total">الرصيد</th>
           </tr>
         </thead>
         <tbody>${rowsHtml}</tbody>
@@ -274,7 +304,7 @@ function renderHtmlPage(snap) {
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=880" />
   <title>${esc(ogTitle)}</title>
   <meta property="og:title" content="${esc(ogTitle)}" />
   <meta property="og:description" content="${esc(ogDesc)}" />
@@ -283,68 +313,90 @@ function renderHtmlPage(snap) {
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 20px 12px 40px; font-family: 'Cairo', Tahoma, sans-serif; background: #f3f5f7; color: #1f2937; }
-    .toolbar { max-width: 820px; margin: 0 auto 14px; display: flex; justify-content: center; gap: 10px; }
-    .btn-pdf { background: #dc2626; color: #fff; border: none; border-radius: 6px; padding: 9px 22px; font-family: inherit; font-weight: 700; font-size: 14px; cursor: pointer; box-shadow: 0 2px 6px rgba(220,38,38,.25); }
+    body { margin: 0; padding: 22px 24px 44px; font-family: 'Cairo', Tahoma, Arial, sans-serif; background: #f1f5f9; color: #1e293b; -webkit-font-smoothing: antialiased; }
+    .toolbar { width: 820px; margin: 0 auto 14px; display: flex; justify-content: center; gap: 10px; }
+    .btn-pdf { background: #dc2626; color: #fff; border: none; border-radius: 6px; padding: 8px 22px; font-family: inherit; font-weight: 700; font-size: 13.5px; cursor: pointer; box-shadow: 0 2px 6px rgba(220,38,38,.25); }
     .btn-pdf:hover { background: #b91c1c; }
-    .sheet { max-width: 820px; margin: 0 auto; background: #fff; border-radius: 10px; box-shadow: 0 6px 24px rgba(15,23,42,.08); overflow: hidden; padding: 28px 28px 24px; position: relative; }
-    .top-bar { position: absolute; top: 0; left: 0; right: 0; height: 6px; background: var(--accent, #0B6B4F); }
-    .gold-line { position: absolute; top: 6px; left: 0; right: 0; height: 2px; background: #C8A24A; }
-    .voucher-sheet { border: 2px solid var(--accent, #0B6B4F); outline: 1px solid #C8A24A; outline-offset: -6px; }
-    .void-banner { background: #fee2e2; color: #991b1b; border: 1px solid #ef4444; text-align: center; padding: 8px; border-radius: 6px; font-weight: 800; margin-bottom: 16px; }
-    .inv-header { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-bottom: 22px; }
-    .col-company { flex: 1 1 340px; }
-    .col-meta { flex: 0 1 280px; }
-    .brand-row { display: flex; align-items: center; gap: 12px; }
-    .brand-logo { width: 64px; height: 64px; object-fit: contain; border-radius: 10px; border: 1px solid #e5d29c; background: #fff; padding: 3px; flex-shrink: 0; }
-    .brand-name { font-size: 20px; font-weight: 800; color: var(--accent, #0B6B4F); line-height: 1.25; }
-    .badge-gold { display: inline-block; background: #faf6eb; color: #7a5c12; border: 1px solid #e5d29c; border-radius: 5px; padding: 1px 10px; font-size: 11.5px; font-weight: 700; margin: 4px 0; }
-    .ltr-code { unicode-bidi: isolate; display: inline-block; }
+    .sheet { width: 820px; margin: 0 auto; background: #fff; border-radius: 8px; box-shadow: 0 6px 24px rgba(15,23,42,.08); overflow: hidden; padding: 28px 34px 24px; position: relative; }
+    .top-bar { position: absolute; top: 0; left: 0; right: 0; height: 5px; background: var(--accent, #0B6B4F); }
+    .gold-line { position: absolute; top: 5px; left: 0; right: 0; height: 2px; background: #C8A24A; }
+    .void-banner { background: #fee2e2; color: #991b1b; border: 1px solid #ef4444; text-align: center; padding: 8px; border-radius: 6px; font-weight: 800; font-size: 13.5px; margin-bottom: 16px; }
     .muted { color: #64748b; }
-    .small { font-size: 12.5px; }
+    .dark { color: #0f172a; }
+    .xs { font-size: 11.5px; }
     .bold { font-weight: 700; }
-    .sep { margin: 0 6px; color: #cbd5e1; }
-    .customer-box { margin-top: 12px; padding: 10px 14px; border: 1px dashed #cbd5e1; border-radius: 8px; background: #f8fafc; font-size: 13.5px; }
-    .doc-title { margin: 0 0 10px; font-size: 23px; font-weight: 800; color: #0f172a; text-align: left; }
-    .meta-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-    .meta-table th, .meta-table td { border: 1px solid #e2e8f0; padding: 6px 10px; }
-    .meta-table th { background: #f8fafc; color: #475569; text-align: right; width: 42%; font-weight: 600; }
-    .meta-table td { text-align: left; }
-    .items-table { width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 13.5px; }
-    .items-table thead th { background: #0f172a; color: #fff; padding: 10px 12px; text-align: right; font-weight: 700; }
-    .items-table tbody td { border-bottom: 1px solid #e2e8f0; padding: 10px 12px; vertical-align: top; }
-    .items-table .num { text-align: left; white-space: nowrap; }
-    .item-name { font-weight: 700; color: #0f172a; }
-    .item-unit { font-size: 11.5px; color: #64748b; }
-    .totals-wrap { display: flex; justify-content: flex-end; margin-bottom: 18px; }
-    .totals-card { width: 100%; max-width: 370px; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }
-    .total-primary { background: var(--accent, #0B6B4F); color: #fff; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 16px; }
-    .total-sub { padding: 8px 16px; display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid #e2e8f0; font-size: 13.5px; }
-    .total-balances { padding: 10px 16px; background: #f8fafc; font-size: 13.5px; }
-    .bal-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 3px 0; color: #b91c1c; }
-    .terms-box { border-top: 1px solid #e2e8f0; padding-top: 12px; font-size: 11.5px; color: #475569; }
-    .terms-box ul { margin: 4px 0 0; padding-right: 18px; }
-    .doc-footer { margin-top: 16px; padding-top: 10px; border-top: 1px dashed #e2e8f0; text-align: center; }
-    .disclaimer { font-size: 12px; font-weight: 700; color: var(--accent, #0B6B4F); }
-    .v-header { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; border-bottom: 1px solid #e2e8f0; padding-bottom: 14px; margin-bottom: 16px; }
-    .v-company { flex: 1 1 260px; }
-    .v-badge { background: var(--accent, #0B6B4F); color: #fff; padding: 6px 20px; border-radius: 6px; font-weight: 800; font-size: 15px; border-bottom: 2px solid #C8A24A; }
-    .v-meta { text-align: left; }
-    .v-party-line { padding: 10px 0; border-bottom: 1px solid #f1f5f9; font-size: 15px; }
-    .party-val { margin: 0 10px; font-size: 17px; color: #0f172a; }
-    .v-amount-box { margin: 16px 0; padding: 14px 16px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; }
-    .amount-pill { display: inline-block; margin-right: 8px; padding: 6px 16px; border: 1.5px dashed var(--accent, #0B6B4F); border-radius: 6px; background: #fff; color: var(--accent, #0B6B4F); font-size: 18px; font-weight: 800; }
-    .v-amount-left { min-width: 240px; }
-    .method-pill { display: inline-block; padding: 4px 12px; background: #fff; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 12.5px; font-weight: 700; margin-bottom: 8px; }
-    .voucher-balances { font-size: 13px; background: #fff; border: 1px solid #f1f5f9; border-radius: 6px; padding: 6px 10px; }
-    .v-desc-line { padding: 10px 0 18px; border-bottom: 1px solid #f1f5f9; font-size: 14px; }
-    .v-sign-row { display: flex; justify-content: flex-end; margin-top: 18px; }
-    .v-sign-box { text-align: center; min-width: 160px; border-top: 1px solid #cbd5e1; padding-top: 6px; }
+    .nowrap { white-space: nowrap; }
+    .ltr-code { unicode-bidi: isolate; display: inline-block; }
+    .inv-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 28px; flex-wrap: nowrap; margin-bottom: 22px; }
+    .col-company { flex: 1 1 56%; min-width: 0; }
+    .col-meta { flex: 0 0 38%; }
+    .brand-row { display: flex; align-items: center; gap: 12px; }
+    .brand-logo { width: 56px; height: 56px; object-fit: contain; border-radius: 8px; border: 1px solid #e5d29c; background: #fff; padding: 2px; flex-shrink: 0; }
+    .brand-info { min-width: 0; }
+    .brand-title-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 3px; }
+    .brand-name { font-size: 18px; font-weight: 800; color: var(--accent, #0B6B4F); line-height: 1.25; }
+    .badge-gold { display: inline-block; background: #faf6eb; color: #7a5c12; border: 1px solid #e5d29c; border-radius: 4px; padding: 1px 9px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .customer-box { margin-top: 12px; padding: 10px 14px; border: 1px solid #e2e8f0; border-right: 3px solid var(--accent, #0B6B4F); border-radius: 6px; background: #f8fafc; font-size: 12.5px; line-height: 1.7; }
+    .cust-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: nowrap; }
+    .doc-title { margin: 0 0 10px; font-size: 22px; font-weight: 800; color: #0f172a; text-align: left; line-height: 1.2; }
+    .meta-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .meta-table th, .meta-table td { border-bottom: 1px solid #eef2f6; padding: 5px 4px; }
+    .meta-table tr:last-child th, .meta-table tr:last-child td { border-bottom: none; }
+    .meta-table th { color: #64748b; text-align: right; font-weight: 600; width: 42%; white-space: nowrap; }
+    .meta-table td { color: #0f172a; text-align: left; white-space: nowrap; }
+    .items-table { width: 100%; border-collapse: collapse; margin-bottom: 22px; font-size: 13px; }
+    .items-table thead th { background: #1e293b; color: #fff; padding: 10px 14px; font-weight: 700; font-size: 12.5px; }
+    .items-table thead th:first-child { border-top-right-radius: 6px; }
+    .items-table thead th:last-child { border-top-left-radius: 6px; }
+    .items-table tbody td { border-bottom: 1px solid #eef2f6; padding: 11px 14px; vertical-align: middle; }
+    .items-table tbody tr:nth-child(even) { background: #fcfcfd; }
+    .col-item { text-align: right; width: 48%; }
+    .col-qty { text-align: center; width: 16%; white-space: nowrap; }
+    .col-price { text-align: left; width: 18%; white-space: nowrap; }
+    .col-total { text-align: left; width: 18%; white-space: nowrap; }
+    .item-name { font-weight: 700; font-size: 13px; color: #0f172a; line-height: 1.4; }
+    .item-unit { font-size: 11px; color: #64748b; margin-top: 2px; }
+    .totals-wrap { display: flex; justify-content: flex-end; margin-bottom: 20px; }
+    .totals-card { width: 390px; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; }
+    .total-primary { background: var(--accent, #0B6B4F); color: #fff; padding: 11px 18px; display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 14px; font-weight: 700; }
+    .total-primary strong { font-size: 17px; font-weight: 800; white-space: nowrap; }
+    .total-sub { padding: 8px 18px; display: flex; justify-content: space-between; gap: 12px; border-bottom: 1px solid #e2e8f0; font-size: 13px; background: #fff; }
+    .total-balances { padding: 9px 18px; background: var(--accent-soft, #F0FDF4); font-size: 13px; }
+    .bal-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 2px 0; color: #334155; }
+    .bal-row strong { color: #0f172a; font-weight: 800; white-space: nowrap; }
+    .terms-box { border-top: 1px solid #e2e8f0; padding-top: 10px; font-size: 11px; color: #64748b; line-height: 1.65; }
+    .terms-box ul { margin: 4px 0 0; padding-right: 16px; }
+    .doc-footer { margin-top: 14px; padding-top: 10px; border-top: 1px dashed #e2e8f0; text-align: center; line-height: 1.7; }
+    .disclaimer { font-size: 11.5px; font-weight: 700; color: var(--accent, #0B6B4F); }
+    /* Voucher Layout */
+    .voucher-sheet { border: 2px solid var(--accent, #0B6B4F); box-shadow: inset 0 0 0 3px #fff, inset 0 0 0 4px #e5d29c, 0 6px 24px rgba(15,23,42,.08); padding: 24px 32px 20px; }
+    .v-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: nowrap; border-bottom: 1px solid #e2e8f0; padding-bottom: 14px; margin-bottom: 16px; }
+    .v-company { flex: 1 1 38%; min-width: 0; }
+    .v-brand-name { font-size: 16.5px; margin-bottom: 2px; }
+    .v-center { flex: 0 0 auto; padding-top: 8px; }
+    .v-badge { background: var(--accent, #0B6B4F); color: #fff; padding: 6px 24px; border-radius: 6px; font-weight: 800; font-size: 14.5px; border-bottom: 2px solid #C8A24A; white-space: nowrap; }
+    .v-meta { flex: 0 1 32%; text-align: left; font-size: 12px; line-height: 1.85; white-space: nowrap; }
+    .v-party-line { padding: 10px 4px 12px; border-bottom: 1px solid #f1f5f9; font-size: 14px; display: flex; align-items: baseline; gap: 10px; }
+    .party-val { font-size: 16px; color: #0f172a; }
+    .v-amount-box { margin: 14px 0; padding: 14px 18px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: nowrap; }
+    .v-amount-right { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+    .amount-pill { display: inline-block; padding: 7px 22px; border: 1.5px dashed var(--accent, #0B6B4F); border-radius: 6px; background: var(--accent-soft, #F0FDF4); color: var(--accent, #0B6B4F); font-size: 18px; font-weight: 800; }
+    .v-amount-left { display: flex; flex-direction: column; align-items: flex-end; gap: 7px; }
+    .method-pill { display: inline-block; padding: 4px 14px; background: #fff; border: 1px solid #cbd5e1; border-radius: 5px; font-size: 12px; font-weight: 700; color: #334155; white-space: nowrap; }
+    .v-balances-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+    .v-bal-pill { background: #fff; border: 1px solid #e2e8f0; border-radius: 5px; padding: 4px 14px; font-size: 12.5px; white-space: nowrap; }
+    .v-bal-pill .bal-val { color: #b91c1c; font-weight: 800; margin-right: 4px; }
+    .v-desc-line { padding: 10px 4px 16px; border-bottom: 1px solid #f1f5f9; font-size: 13.5px; display: flex; gap: 10px; }
+    .v-desc-text { color: #0f172a; }
+    .v-sign-row { display: flex; justify-content: flex-end; margin-top: 22px; }
+    .v-sign-box { text-align: center; min-width: 170px; border-top: 1px solid #cbd5e1; padding-top: 6px; }
+    .v-sign-name { font-weight: 800; font-size: 13.5px; color: var(--accent, #0B6B4F); margin-top: 2px; }
+    .v-footer { margin-top: 16px; border-top: none; padding-top: 4px; }
     @page { size: A4; margin: 10mm; }
     @media print {
       body { background: #fff; padding: 0; }
       .toolbar { display: none !important; }
-      .sheet { box-shadow: none; max-width: 100%; border-radius: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .sheet { box-shadow: none; width: 100%; border-radius: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     }
   </style>
 </head>

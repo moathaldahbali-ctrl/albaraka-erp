@@ -146,10 +146,20 @@ async function sendViaHttpSms({ phoneE164, messageBody, idempotencyKey }) {
         } catch (_) {}
       }
       if (shortUrl) {
+        const rawMsg = String(messageBody);
+        const docLabel = rawMsg.includes('مردود')
+          ? 'مردود'
+          : rawMsg.includes('سند قبض')
+            ? 'سند قبض'
+            : rawMsg.includes('سند صرف')
+              ? 'سند صرف'
+              : rawMsg.includes('كشف حساب')
+                ? 'كشف حساب'
+                : 'فاتورة';
         const refPart = `${docNo ? '#' + docNo : ''}${amtNum ? ': ' + amtNum : ''}`;
-        const opt1 = `بقالة وبهارات البركة\nفاتورة ${refPart}\n${shortUrl}`;
+        const opt1 = `بقالة وبهارات البركة\n${docLabel} ${refPart}\n${shortUrl}`;
         const opt2 = `بقالة وبهارات البركة\n${refPart}\n${shortUrl}`;
-        const opt3 = `البركة ${refPart}\n${shortUrl}`;
+        const opt3 = `البركة ${docLabel} ${refPart}\n${shortUrl}`;
         finalSmsBody = opt1.length <= 70 ? opt1 : (opt2.length <= 70 ? opt2 : opt3);
       } else {
         finalSmsBody = `AlBaraka${docNo ? ' #' + docNo : ''}${amtNum ? ' ' + amtNum + ' YER' : ''}\n${longUrl}`;
